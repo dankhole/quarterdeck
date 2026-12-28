@@ -624,12 +624,16 @@ export class TerminalSessionManager implements TerminalSessionService {
 		);
 	}
 
-	completeStartupRecovery(taskId: string, token: string): void {
+	/** Cancellation releases this runtime's claim, not the previous runtime's durable handoff. */
+	releaseStartupRecovery(taskId: string, token: string): boolean {
 		const entry = this.entries.get(taskId);
-		if (entry?.pendingStartupRecoveryToken === token) {
-			entry.pendingStartupRecoveryToken = null;
-			this.clearStartupRecoveryRequirement(taskId);
-		}
+		if (entry?.pendingStartupRecoveryToken !== token) return false;
+		entry.pendingStartupRecoveryToken = null;
+		return true;
+	}
+
+	completeStartupRecovery(taskId: string, token: string): void {
+		if (this.releaseStartupRecovery(taskId, token)) this.clearStartupRecoveryRequirement(taskId);
 	}
 
 	finalizeStartupRecoveryFailure(
@@ -637,7 +641,6 @@ export class TerminalSessionManager implements TerminalSessionService {
 		token: string,
 		options: {
 			processStillRunning: boolean;
-			clearResumeSessionId: boolean;
 			warningMessage: string;
 			fallbackReviewState: StartupRecoveryReviewState | null;
 		},
@@ -862,24 +865,30 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return this.lifecycle.getRetainedProcessTreeEvidence();
 	}
 
-	/** Live in-memory PTY roots only; retained session PIDs are never process ownership. */
+	/** Live in-memory PTYs only, including an unpublished root still awaiting exact exit. */
+	private ownedPtys() {
+		return Array.from(this.entries.values()).flatMap(({ active, pendingTaskPty }) => {
+			if (active) return [active.session];
+			const session = pendingTaskPty?.session;
+			return session && Number.isSafeInteger(session.pid) && session.pid > 0 ? [session] : [];
+		});
+	}
+
 	getOwnedProcessRootPids(): number[] {
-		return Array.from(this.entries.values()).flatMap((entry) => (entry.active ? [entry.active.session.pid] : []));
+		return this.ownedPtys().map((session) => session.pid);
 	}
 
 	/** Bind verification to the original PTY, not whichever entry still has its PID after a snapshot. */
 	getOwnedProcessRootVerifiers() {
-		return Array.from(this.entries.values()).flatMap(({ active }) => {
-			if (!active) return [];
-			const { session } = active;
+		return this.ownedPtys().map((session) => {
 			const pid = session.pid;
-			return [{ pid, matches: (identity: string) => session.matchesOwnedProcessRoot(pid, identity) }];
+			return { pid, matches: (identity: string) => session.matchesOwnedProcessRoot(pid, identity) };
 		});
 	}
 
 	hasPendingOwnedProcessLaunches(): boolean {
 		return Array.from(this.entries.values()).some((entry) =>
-			Boolean(entry.pendingSessionStart || entry.pendingAutoRestart),
+			Boolean((entry.pendingSessionStart && !entry.pendingTaskPty?.registered) || entry.pendingAutoRestart),
 		);
 	}
 

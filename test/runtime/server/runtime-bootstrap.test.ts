@@ -20,6 +20,7 @@ import type {
 } from "../../../src/server/shutdown-coordinator";
 import { listProjectIndexEntries } from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
+import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
 import { createHooksApi } from "../../../src/trpc/hooks-api";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
 
@@ -44,7 +45,7 @@ const mocks = vi.hoisted(() => {
 	};
 	const projectRegistry = {
 		getActiveRuntimeConfig: () => ({ logLevel: "info", backupIntervalMinutes: 10 }),
-		listManagedProjects: () => [],
+		listManagedProjects: vi.fn<CreateRuntimeServerDependencies["projectRegistry"]["listManagedProjects"]>(() => []),
 		initializeIndexedProjectsForStartup: vi.fn(async () => undefined),
 	};
 	return {
@@ -59,14 +60,14 @@ const mocks = vi.hoisted(() => {
 		cleanupGlobalStaleLockArtifacts: vi.fn(async () => {
 			calls.push("cleanup");
 		}),
-		createRuntimeServer: vi.fn(async () => {
+		createRuntimeServer: vi.fn(async (_deps: CreateRuntimeServerDependencies) => {
 			calls.push("listening");
 			return server;
 		}),
 		stopPeriodicBackups: vi.fn(),
 		persistenceClose,
 		loadSavedProjectStateById: vi.fn(async (_projectId: string): Promise<RuntimeProjectStateResponse | null> => null),
-		saveProjectSessions: vi.fn(async () => undefined),
+		saveProjectSessionsById: vi.fn(async () => undefined),
 		hubClose: vi.fn(async () => undefined),
 		waitForPendingBackups: vi.fn(async () => undefined),
 		shutdownRuntimeServer: vi.fn(
@@ -110,7 +111,7 @@ vi.mock("../../../src/fs/lock-cleanup", () => ({
 vi.mock("../../../src/state", () => ({
 	listProjectIndexEntries: vi.fn(async () => []),
 	loadSavedProjectStateById: mocks.loadSavedProjectStateById,
-	saveProjectSessions: mocks.saveProjectSessions,
+	saveProjectSessionsById: mocks.saveProjectSessionsById,
 	ProjectBoardCommandService: class {},
 	pruneProjectSessionsForBoard: vi.fn(),
 }));
@@ -156,36 +157,33 @@ vi.mock("../../../src/trpc/hooks-api", () => ({ createHooksApi: vi.fn() }));
 describe("runtime bootstrap entry points", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.projectRegistry.listManagedProjects.mockReturnValue([]);
 		vi.mocked(listProjectIndexEntries).mockResolvedValue([]);
 		mocks.loadSavedProjectStateById.mockReset().mockResolvedValue(null);
-		mocks.saveProjectSessions.mockReset().mockResolvedValue(undefined);
+		mocks.saveProjectSessionsById.mockReset().mockResolvedValue(undefined);
 		mocks.calls.length = 0;
 		vi.stubEnv("QUARTERDECK_AGENT_LAB", "1");
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.unstubAllEnvs();
 	});
 
-	it("awaits admission before startup mutations and publishes readiness after listening", async () => {
+	it("awaits admission before startup mutations and returns the handle after listening", async () => {
 		let admit: (() => void) | undefined;
 		const admission = new Promise<void>((resolve) => {
 			admit = resolve;
-		});
-		const onReady = vi.fn(() => {
-			mocks.calls.push("ready");
 		});
 		const starting = startRuntime({
 			capabilities: createRuntimeCapabilities("unavailable"),
 			quarterdeckVersion: "test-version",
 			beforeStartup: () => admission,
-			onReady,
 		});
 		expect(mocks.calls).toEqual([]);
 		admit?.();
 		const runtime = await starting;
-		expect(mocks.calls).toEqual(["diagnostics", "cleanup", "listening", "ready"]);
-		expect(onReady).toHaveBeenCalledExactlyOnceWith(runtime);
+		expect(mocks.calls).toEqual(["diagnostics", "cleanup", "listening"]);
 		expect(runtime.diagnostics.runtimeInstanceId).toBe("test-runtime-instance");
 		expect(runtime.getQuitSummary()).toEqual({ liveProcessCount: 2, pendingLaunches: true });
 		await runtime.shutdown();
@@ -314,7 +312,7 @@ describe("runtime bootstrap entry points", () => {
 				},
 			});
 			if (failure === "persistence_failed")
-				mocks.saveProjectSessions.mockRejectedValueOnce(new Error("synthetic disk failure"));
+				mocks.saveProjectSessionsById.mockRejectedValueOnce(new Error("synthetic disk failure"));
 			else mocks.server.prepareForShutdown.mockRejectedValueOnce(new Error("synthetic preparation failure"));
 			let attempts = 0;
 			const stopOwnedProcesses = vi.fn(async (prepare: () => void) => {
@@ -345,7 +343,7 @@ describe("runtime bootstrap entry points", () => {
 				finalizedPersistenceFailures: [failure],
 			});
 			expect(mocks.projectRegistry.listManagedProjects()).toEqual([]);
-			expect(mocks.saveProjectSessions).toHaveBeenCalledTimes(failure === "persistence_failed" ? 1 : 0);
+			expect(mocks.saveProjectSessionsById).toHaveBeenCalledTimes(failure === "persistence_failed" ? 1 : 0);
 			expect(mocks.server.close).toHaveBeenCalledOnce();
 		},
 	);
@@ -409,19 +407,114 @@ describe("runtime bootstrap entry points", () => {
 		expect(mocks.server.close).toHaveBeenCalledOnce();
 	});
 
-	it("shuts down the started listener if the ready handoff fails", async () => {
-		const disconnected = new Error("Parent disconnected before ready");
-		await expect(
-			startRuntime({
-				capabilities: createRuntimeCapabilities("unavailable"),
-				quarterdeckVersion: "test-version",
-				onReady: () => {
-					throw disconnected;
-				},
+	it("reports a stalled startup rollback, then drains and persists the same managed session exactly once", async () => {
+		const actual = await vi.importActual<{ shutdownRuntimeServer: typeof shutdownRuntimeServer }>(
+			"../../../src/server/shutdown-coordinator",
+		);
+		mocks.shutdownRuntimeServer.mockImplementationOnce(actual.shutdownRuntimeServer);
+		const store = new InMemorySessionSummaryStore();
+		store.hydrateFromRecord({
+			task: createTestTaskSessionSummary({
+				taskId: "task",
+				taskCreatedAt: 1,
+				state: "awaiting_review",
+				reviewReason: "interrupted",
+				resumeSessionId: "exact-resume",
 			}),
-		).rejects.toBe(disconnected);
-		expect(mocks.server.close).toHaveBeenCalledTimes(1);
-		expect(mocks.diagnostics.fail).toHaveBeenCalledExactlyOnceWith(disconnected);
+		});
+		const terminalManager = new TerminalSessionManager(store);
+		const stopReconciliation = vi.spyOn(terminalManager, "stopReconciliation");
+		const interrupt = vi.spyOn(terminalManager, "markInterruptedAndStopAll");
+		const quiesce = vi.spyOn(terminalManager, "waitForShutdownQuiescence");
+		const projectPath = "/synthetic/project";
+		mocks.loadSavedProjectStateById.mockResolvedValue({
+			repoPath: projectPath,
+			statePath: "/synthetic/state",
+			revision: 1,
+			git: { currentBranch: "main", defaultBranch: "main", branches: [] },
+			board: {
+				columns: [
+					{
+						id: "in_progress",
+						title: "In Progress",
+						cards: [
+							{ id: "task", title: null, prompt: "synthetic", baseRef: "main", createdAt: 1, updatedAt: 1 },
+						],
+					},
+				],
+			},
+			sessions: {},
+		});
+		const startupError = new Error("Startup failed");
+		const writeError = new Error("Final write failed");
+		mocks.saveProjectSessionsById.mockRejectedValueOnce(writeError);
+		let enter!: () => void;
+		let settle!: () => void;
+		const entered = new Promise<void>((resolve) => {
+			enter = resolve;
+		});
+		const snapshot = new Promise<void>((resolve) => {
+			settle = resolve;
+		});
+		const stopServerProcesses = vi.fn(async (stopSessions: () => void) => {
+			enter();
+			await snapshot;
+			stopSessions();
+			return { status: "unconfirmed" as const };
+		});
+		const close = vi.fn(async () => {});
+		mocks.createRuntimeServer.mockImplementationOnce(async (deps) => {
+			vi.useFakeTimers();
+			deps.registerStartupCleanup?.({
+				prepare: async () => {
+					mocks.projectRegistry.listManagedProjects.mockReturnValue([
+						{ projectId: "project", projectPath, terminalManager },
+					]);
+				},
+				stopOwnedProcesses: stopServerProcesses,
+				close,
+			});
+			throw startupError;
+		});
+		const beforeProcessSnapshot = vi.fn();
+		const stopOwnedProcesses = vi.fn();
+		const starting = startRuntime({
+			capabilities: createRuntimeCapabilities("unavailable"),
+			quarterdeckVersion: "test-version",
+			beforeProcessSnapshot,
+			stopOwnedProcesses,
+			warn: vi.fn(),
+		}).catch((error: unknown) => error);
+		await entered;
+		await vi.advanceTimersByTimeAsync(60_000);
+		const failure = await starting;
+		if (!(failure instanceof RuntimeStartupCleanupError)) throw new Error("Expected a bounded startup failure.");
+		expect(failure.cause).toBe(startupError);
+		expect(failure.shutdownOutcome).toMatchObject({ safeToReleaseOwnership: false, reasons: ["deadline"] });
+		expect(stopReconciliation).toHaveBeenCalledOnce();
+		expect(stopReconciliation).toHaveBeenCalledBefore(stopServerProcesses);
+		expect(interrupt).not.toHaveBeenCalled();
+		expect(mocks.persistenceClose).not.toHaveBeenCalled();
+		expect(close).not.toHaveBeenCalled();
+		settle();
+		await expect(failure.completion).resolves.toEqual({
+			reasons: ["processes_unconfirmed", "persistence_failed"],
+			failures: [writeError],
+		});
+		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledOnce();
+		expect(beforeProcessSnapshot).toHaveBeenCalledOnce();
+		expect(stopServerProcesses).toHaveBeenCalledOnce();
+		expect(stopOwnedProcesses).not.toHaveBeenCalled();
+		expect(interrupt).toHaveBeenCalledExactlyOnceWith({ signalProcesses: false });
+		expect(quiesce).toHaveBeenCalledOnce();
+		expect(mocks.persistenceClose).toHaveBeenCalledOnce();
+		expect(mocks.persistenceClose).toHaveBeenCalledBefore(mocks.saveProjectSessionsById);
+		expect(mocks.saveProjectSessionsById).toHaveBeenCalledExactlyOnceWith("project", {
+			task: expect.objectContaining({ resumeSessionId: "exact-resume" }),
+		});
+		expect(close).toHaveBeenCalledOnce();
+		expect(mocks.hubClose).toHaveBeenCalledOnce();
+		expect(mocks.diagnostics.fail).toHaveBeenCalledExactlyOnceWith(startupError);
 	});
 
 	it("drains partial bootstrap owners when server construction fails", async () => {

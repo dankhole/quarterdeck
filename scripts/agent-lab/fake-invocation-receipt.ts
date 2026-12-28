@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
+import { type FileHandle, link, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 const identitySchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -16,9 +17,17 @@ export const FakeInvocationReceiptSchema = z
 		providerSessionId: identitySchema,
 		resumeKind: z.enum(["fresh", "continue", "targeted"]),
 		requestedSessionId: identitySchema.nullable(),
+		promptPresent: z.boolean(),
 		historyPresent: z.boolean(),
+		heldBeforeSessionStart: z.literal(true).optional(),
 	})
 	.superRefine((receipt, context) => {
+		if (
+			receipt.heldBeforeSessionStart &&
+			(receipt.provider !== "codex" || receipt.resumeKind !== "targeted" || !receipt.historyPresent)
+		) {
+			context.addIssue({ code: "custom", message: "Only a targeted Codex resume with history can be held." });
+		}
 		if ((receipt.resumeKind === "targeted") !== (receipt.requestedSessionId !== null)) {
 			context.addIssue({ code: "custom", message: "Resume kind and requested identity must agree." });
 		}
@@ -167,12 +176,37 @@ export async function writeFakeInvocationReceipt(options: {
 	try {
 		await file.writeFile(contents, "utf8");
 		await file.close();
-		await rename(temporaryPath, path);
+		// Publish atomically without overwriting another worker's evidence for this launch.
+		try {
+			await link(temporaryPath, path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			await rename(temporaryPath, `${path}.${receipt.pid}.duplicate`);
+			throw new Error("Duplicate fake invocation for one launch identity.");
+		}
 	} finally {
 		await file.close();
 		await unlink(temporaryPath).catch((error: unknown) => {
 			if (!isMissing(error)) throw error;
 		});
+	}
+}
+
+/** Only after shutdown: every worker must have published exactly one complete, unchanged receipt. */
+export async function assertFakeInvocationReceipts(stateHome: string, expected: readonly FakeInvocationReceipt[]) {
+	const root = await realpath(stateHome);
+	const directory = join(root, "agent-lab", "fake-invocations");
+	await assertNoSymlinkParents(root, directory);
+	const entries = new Set(await readdir(directory));
+	if (entries.size !== expected.length)
+		throw new Error(`Expected ${expected.length} fake invocations after shutdown, found ${entries.size}.`);
+	for (const receipt of expected) {
+		const { sessionInstanceId } = receipt;
+		if (
+			!entries.delete(`${sessionInstanceId}.json`) ||
+			!isDeepStrictEqual(await readFakeInvocationReceipt({ stateHome: root, sessionInstanceId }), receipt)
+		)
+			throw new Error("Missing, reused or changed fake invocation receipt after shutdown.");
 	}
 }
 

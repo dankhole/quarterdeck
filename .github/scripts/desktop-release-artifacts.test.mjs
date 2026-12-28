@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { relayAsset, relayBundle, serialize } from "./companion-assets.mjs";
@@ -89,6 +89,47 @@ async function modify(directory, edit) {
 	edit(manifest);
 	await writeFile(path, JSON.stringify(manifest));
 }
+
+test("finalize hashes Windows host and macOS bundle resources without changing build provenance", async () =>
+	fixture(async (directory) => {
+		// The CLI resolves desktop/out relative to its own location, not the caller's cwd.
+		const script = ".github/scripts/desktop-release-artifacts.mjs";
+		for (const file of [script, "desktop/scripts/desktop-resource-paths.mjs", "desktop/scripts/release-policy.mjs"]) {
+			const destination = join(directory, file);
+			await mkdir(dirname(destination), { recursive: true });
+			await copyFile(new URL(`../../${file}`, import.meta.url), destination);
+		}
+		const out = join(directory, "desktop", "out");
+		for (const [platform, distribution] of [["win32", "windows-unsigned"], ["darwin", "signed-notarized"]]) {
+			for (const arch of ["x64", "arm64"]) {
+				const name = `artifact-manifest-${platform}-${arch}.json`;
+				const target = join(directory, name);
+				const expected = JSON.parse(await readFile(target, "utf8"));
+				await rm(target);
+				const bundle = join(out, `Quarterdeck-${platform}-${arch}`);
+				const resources = platform === "win32"
+					? join(bundle, "host", "resources")
+					: join(bundle, "Quarterdeck.app", "Contents", "Resources");
+				await mkdir(resources, { recursive: true });
+				await writeFile(join(out, name), JSON.stringify({
+					...expected, distribution: `${expected.distributionMode}-prototype-unverified`, artifacts: [],
+				}));
+				for (const file of Object.keys(expected.checksums)) {
+					const bytes = `${platform}-${arch} ${file}`;
+					const path = join(resources, file);
+					await mkdir(dirname(path), { recursive: true });
+					await writeFile(path, bytes);
+					expected.checksums[file] = createHash("sha256").update(bytes).digest("hex");
+				}
+				const result = spawnSync(process.execPath, [
+					script, "finalize", "--dir", directory, "--arch", arch, "--sha", sha, "--distribution", distribution,
+				], { cwd: directory, encoding: "utf8" });
+				assert.equal(result.status, 0, result.stderr);
+				assert.deepEqual(JSON.parse(await readFile(target, "utf8")), expected);
+			}
+			await validateRelease(directory, version, sha, distribution);
+		}
+	}));
 
 test("accepts both complete architectures with distinct paired build IDs", async () =>
 	fixture(async (directory) => {
@@ -192,6 +233,15 @@ test("rejects architecture runtime ABI disagreement", async () =>
 			manifest.nodeAbi = "999";
 		});
 		await assert.rejects(validateRelease(directory, version, sha), /Architecture nodeAbi mismatch/u);
+	}));
+
+test("requires the Windows admission isolation module checksum for publication", async () =>
+	fixture(async (directory) => {
+		const path = join(directory, "artifact-manifest-win32-x64.json");
+		const manifest = JSON.parse(await readFile(path, "utf8"));
+		delete manifest.checksums["runtime/admission-isolation.node"];
+		await writeFile(path, JSON.stringify(manifest));
+		await assert.rejects(validateRelease(directory, version, sha, "windows-unsigned"), /Missing resource checksum/u);
 	}));
 
 test("requires signed installation policy resource provenance", async () =>

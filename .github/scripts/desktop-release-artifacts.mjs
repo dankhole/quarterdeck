@@ -144,7 +144,9 @@ async function finalize(arch, sourceSha, directory, expectedDistribution) {
 		throw new Error("Cannot promote a local prototype or change the packaged distribution policy.");
 	}
 	const names = artifactNames(manifest.version, arch,platform);
-	const resources = platform === "win32"?join(out,`Quarterdeck-win32-${arch}`,"resources"):join(out, `Quarterdeck-darwin-${arch}`, "Quarterdeck.app", "Contents", "Resources");
+	const resources = platform === "win32"
+		? join(out, `Quarterdeck-win32-${arch}`, "host", "resources")
+		: join(out, `Quarterdeck-darwin-${arch}`, "Quarterdeck.app", "Contents", "Resources");
 	for (const file of Object.keys(manifest.checksums)) manifest.checksums[file] = await checksum(join(resources, file));
 	manifest.artifacts = await Promise.all(
 		names.map(async (name) => {

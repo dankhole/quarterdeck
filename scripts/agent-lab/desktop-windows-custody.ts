@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { desktopBootstrapPath } from "../../src/desktop-install/layout.js";
+import { areFileSystemPathsEqual } from "../../src/core/path-comparison.js";
 import type { DesktopLabDriver } from "./desktop-driver";
 import { collectOwnedDesktopProcesses, listDesktopProcesses } from "./desktop-processes";
 import { writeJsonAtomic } from "./paths";
@@ -44,7 +44,19 @@ export async function proveWindowsChromiumCustody(driver: DesktopLabDriver) {
 		!chromium.some((row) => row.command.includes("--type=renderer"))
 	)
 		throw new Error("The packaged renderer and crashpad handler were not observed.");
-	const bootstrap = desktopBootstrapPath(fixture.manifest.appPath, "win32");
+	const generation = installation.initial;
+	const identity = await driver.app.evaluate(({ app }: { app: { getAppPath(): string } }) => ({
+		executable: process.execPath,
+		asar: app.getAppPath(),
+		installId: process.env.QUARTERDECK_INSTALLATION_ID,
+	}));
+	if (
+		identity.installId !== generation.installId ||
+		!areFileSystemPathsEqual(identity.executable, join(generation.physicalAppPath, "host/Quarterdeck.exe")) ||
+		!areFileSystemPathsEqual(identity.asar, join(generation.physicalAppPath, "host/resources/app.asar"))
+	)
+		throw new Error("Windows dispatcher did not pin the selected host, installation ID and ASAR.");
+	const bootstrap = fixture.manifest.executablePath;
 	const member = async (id: string, pid: number) => {
 		try {
 			await execute(bootstrap, ["--quarterdeck-test-job-member", id, String(pid)], {
@@ -57,12 +69,11 @@ export async function proveWindowsChromiumCustody(driver: DesktopLabDriver) {
 			return false;
 		}
 	};
-	const markers = (await readdir(installation.metadataRoot)).filter((name) =>
-		name.startsWith("admission.lock.launch-"),
-	);
+	const prefix = `generation-${generation.installId}.lock.launch-`;
+	const markers = (await readdir(installation.metadataRoot)).filter((name) => name.startsWith(prefix));
 	let job: string | undefined;
 	for (const name of markers) {
-		const id = name.slice("admission.lock.launch-".length);
+		const id = name.slice(prefix.length);
 		if (await member(id, main.parentPid)) {
 			job = id;
 			break;
@@ -79,6 +90,7 @@ export async function proveWindowsChromiumCustody(driver: DesktopLabDriver) {
 			throw new Error("A Chromium or crashpad process escaped native installation custody.");
 	await writeJsonAtomic(join(fixture.manifest.artifactDir, "windows-chromium-custody.json"), {
 		job,
+		installId: generation.installId,
 		consoleFreeRuntimeHelper: helper.pid,
 		uploadToServer: false,
 		sandboxUnchanged: true,

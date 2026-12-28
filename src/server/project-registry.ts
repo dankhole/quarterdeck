@@ -225,7 +225,7 @@ export interface ProjectRegistry
 	 */
 	initializeIndexedProjectsForStartup: (options?: {
 		/** Runs after every indexed manager is hydrated and before any replacement process is queued. */
-		beforeRecovery?: () => Promise<StartupRecoveryBarrier | void>;
+		beforeRecovery?: () => Promise<StartupRecoveryBarrier>;
 	}) => Promise<number>;
 	resumeInterruptedSessions: (
 		projectId: string,
@@ -345,16 +345,14 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	// The registry's own startup check keeps boolean semantics: an indeterminate
 	// probe here is conservatively "not launched from a Git repo," matching
 	// `hasGitRepository`'s existing wrapper behavior for this kind of caller.
-	const launchedFromGitRepo = (await deps.probeGitRepository(deps.cwd)) === "repository";
-	const launchedFromWorktree = isUnderWorktreesHome(deps.cwd);
+	const registerCwd = deps.registerCwdProject !== false && !isUnderWorktreesHome(deps.cwd);
+	const launchedFromGitRepo = registerCwd && (await deps.probeGitRepository(deps.cwd)) === "repository";
 	const initialIndexedProjects = await listProjectIndexEntries();
 	const indexedFolder = initialIndexedProjects.find(
 		(entry) => entry.folderOnly && areFileSystemPathsEqual(entry.repoPath, deps.cwd),
 	);
 	const initialProject =
-		deps.registerCwdProject !== false && (launchedFromGitRepo || indexedFolder) && !launchedFromWorktree
-			? await loadProjectContext(deps.cwd)
-			: null;
+		registerCwd && (launchedFromGitRepo || indexedFolder) ? await loadProjectContext(deps.cwd) : null;
 	let indexedProject: RuntimeProjectIndexEntry | null = null;
 	if (!initialProject) {
 		indexedProject = initialIndexedProjects[0] ?? null;
@@ -608,7 +606,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 						config: { loadScopedRuntimeConfig },
 						getScopedTerminalManager: async () => candidate.manager,
 					},
-					options,
+					// The card may have been trashed or replaced while cleanup was pending.
+					{ ...options, lifecycleTaskCreatedAt: candidate.taskCreatedAt },
 				);
 				return prepared;
 			}),
@@ -1207,6 +1206,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				}
 				resumable.push({
 					scope: { projectId, projectPath },
+					taskCreatedAt: card.createdAt,
 					manager,
 					originalResumeSessionId: summary.resumeSessionId ?? null,
 					semanticState: recoveryPolicy.semanticState,
@@ -1214,7 +1214,9 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					fallbackReviewState: recoveryPolicy.fallbackReviewState,
 					semanticStateWarning: recoveryPolicy.semanticStateUncertain
 						? LEGACY_STARTUP_SEMANTIC_STATE_WARNING
-						: undefined,
+						: recoveryPolicy.semanticState.reviewReason === "error"
+							? (summary.warningMessage ?? undefined)
+							: undefined,
 					request: {
 						taskId: card.id,
 						prompt: "",
@@ -1265,7 +1267,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					reviewReason: persistedSummary?.reviewReason ?? null,
 					hadPersistedPid: persistedSummary?.pid != null,
 					hasResumeSessionId: candidate.originalResumeSessionId !== null,
-					semanticStateUncertain: candidate.semanticStateWarning !== undefined,
+					semanticStateUncertain: candidate.semanticStateUncertain,
 				},
 				{ projectId, taskId: candidate.request.taskId },
 				{ essential: true },
@@ -1275,7 +1277,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				taskId: candidate.request.taskId,
 				cardAgentId: candidate.request.agentId ?? null,
 				hasResumeSessionId: candidate.originalResumeSessionId !== null,
-				semanticStateUncertain: candidate.semanticStateWarning !== undefined,
+				semanticStateUncertain: candidate.semanticStateUncertain,
 			});
 		}
 		const results = await Promise.all(
@@ -1361,9 +1363,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	};
 
 	let indexedProjectInitialization: Promise<number> | null = null;
-	const initializeIndexedProjectsForStartup = (options?: {
-		beforeRecovery?: () => Promise<StartupRecoveryBarrier | void>;
-	}): Promise<number> => {
+	const initializeIndexedProjectsForStartup: ProjectRegistry["initializeIndexedProjectsForStartup"] = (options) => {
 		if (indexedProjectInitialization) {
 			return indexedProjectInitialization;
 		}
@@ -1504,13 +1504,15 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			},
 			prepareProjectRemoval,
 			stopMaintenance: () => {
+				startupRecoveryCoordinator.close();
 				disposeDiagnosticProvider?.();
 				disposeProjectStateDiagnosticProvider?.();
-				startupRecoveryCoordinator.close();
 				projectOrphanMaintenance.stop();
 				availabilityObserver.close();
 			},
 			waitForMaintenance: async () => {
+				// Early startup can admit recovery before the runtime's project operation runner is installed.
+				await startupRecoveryCoordinator.waitForLaunches();
 				await projectOrphanMaintenance.waitForIdle();
 				await availabilityObserver.waitForIdle();
 			},
@@ -1549,6 +1551,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			}
 		}
 		const drained = await Promise.allSettled([
+			startupRecoveryCoordinator.waitForLaunches(),
 			projectOrphanMaintenance.waitForIdle(),
 			availabilityObserver.waitForIdle(),
 			...Array.from(terminalManagersByProjectId.values(), ({ manager }) => manager.waitForShutdownQuiescence()),

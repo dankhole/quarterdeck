@@ -92,7 +92,6 @@ export type SessionTransitionEvent =
 	| {
 			type: "startup_recovery.exhausted";
 			processStillRunning: boolean;
-			clearResumeSessionId: boolean;
 			warningMessage: string;
 			fallbackReviewState: StartupRecoveryReviewState | null;
 	  };
@@ -621,6 +620,10 @@ function reduceProviderHook(
 	const replayed = startupReplay || exitedReplay;
 	const metadata = event.metadata;
 	const hookEventName = normalized(metadata?.hookEventName);
+	// StopFailure ends the turn, not the chat. Replay may retain an open-chat
+	// handoff, never create one for a stopped task or a process that exited.
+	const retainFailedChat =
+		startupReplay && hookEventName === "stopfailure" && summary.startupRecoveryRequired === true;
 	const interactionKind = getInteractionKind(metadata);
 	const currentInteraction = summary.outstandingInteraction ?? inferLegacyOutstandingInteraction(summary);
 	if (!live && !replayed) return unchanged("preserve");
@@ -841,7 +844,7 @@ function reduceProviderHook(
 					...(replayed
 						? {
 								pid: null,
-								startupRecoveryRequired: false,
+								startupRecoveryRequired: retainFailedChat,
 								warningMessage: removeProcessLostInteractionWarning(summary.warningMessage ?? null),
 							}
 						: {}),
@@ -914,7 +917,7 @@ function reduceProviderHook(
 		return replayed
 			? {
 					...result,
-					patch: { ...result.patch, pid: null, startupRecoveryRequired: false },
+					patch: { ...result.patch, pid: null, startupRecoveryRequired: retainFailedChat },
 				}
 			: result;
 	}
@@ -1585,7 +1588,6 @@ export function reduceSessionTransition(
 						nativeWorkEvidence: null,
 						stalledSince: null,
 						startupRecoveryRequired: false,
-						...(event.clearResumeSessionId ? { resumeSessionId: null } : {}),
 						warningMessage: event.warningMessage,
 					},
 					clearAttentionBuffer: true,
@@ -1602,7 +1604,6 @@ export function reduceSessionTransition(
 					nativeWorkEvidence: null,
 					stalledSince: null,
 					startupRecoveryRequired: false,
-					...(event.clearResumeSessionId ? { resumeSessionId: null } : {}),
 					warningMessage: event.warningMessage,
 				},
 				clearAttentionBuffer: true,

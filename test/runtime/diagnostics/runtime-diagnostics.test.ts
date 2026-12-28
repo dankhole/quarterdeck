@@ -58,6 +58,15 @@ describe("runtime diagnostics coordination", () => {
 		expect(diagnostics.getRecords({ name: "runtime.shutdown_failed" })).toHaveLength(0);
 	});
 
+	it("retains a failed lease publication even when the listener was ready and rollback succeeds", async () => {
+		await diagnostics.markReady("127.0.0.1", 4242);
+		await diagnostics.markFailed(new Error("private failure"), "startup");
+		await diagnostics.close();
+		expect(diagnostics.getRecords({ name: "runtime.startup_failed" })).toHaveLength(1);
+		expect(diagnostics.getRecords({ name: "runtime.shutdown_failed" })).toHaveLength(0);
+		expect((await diagnostics.collectCaptureData({ providers: [] })).descriptor.status).toBe("failed");
+	});
+
 	it("continues to identify shutdown failures after readiness", async () => {
 		await diagnostics.markReady("127.0.0.1", 4242);
 		await diagnostics.markFailed(new Error("private shutdown text"));

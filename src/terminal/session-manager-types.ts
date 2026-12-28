@@ -84,7 +84,8 @@ export interface ProcessEntry {
 	suppressAutoRestartOnExit: boolean;
 	autoRestartTimestamps: number[];
 	pendingAutoRestart: Promise<void> | null;
-	/** True while startTaskSession is awaiting prepareAgentLaunch / PtySession.spawn. */
+	/** Native ownership precedes publication. A rejected handoff retains this exact PTY until exit. */
+	pendingTaskPty: { session: PtySession; registered: boolean } | null;
 	pendingSessionStart: boolean;
 	pendingSessionStartSince: number | null;
 	pendingExitResolvers: Array<() => void>;
@@ -134,6 +135,8 @@ export interface StartTaskSessionRequest {
 	claudeOptions?: AgentAdapterLaunchInput["claudeOptions"];
 	worktreeSystemPromptTemplate?: string;
 	startupRecoveryToken?: string;
+	/** Fence a queued/admitted startup launch before the runtime takes its first process snapshot. */
+	startupRecoveryShutdown?: AbortSignal;
 	/** Server-derived task meaning to preserve while replacing only the provider process. */
 	resumeSemanticState?: SessionResumeSemanticState;
 	/** True only when legacy persistence could not preserve the task's prior semantic state. */
@@ -275,6 +278,7 @@ export function createProcessEntry(taskId: string): ProcessEntry {
 		suppressAutoRestartOnExit: false,
 		autoRestartTimestamps: [],
 		pendingAutoRestart: null,
+		pendingTaskPty: null,
 		pendingSessionStart: false,
 		pendingSessionStartSince: null,
 		pendingExitResolvers: [],

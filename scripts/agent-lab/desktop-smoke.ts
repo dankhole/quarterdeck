@@ -63,6 +63,8 @@ import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-t
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
 import { prepareWindowsExternalTarget } from "./desktop-windows-external-target";
 import { assertWindowsDesktopInUse, finishWindowsDesktopLifecycle } from "./desktop-windows-fixture";
+import { prepareWindowsGenerationSurvivor } from "./desktop-windows-survivor";
+import { exerciseWindowsTaskRelaunch } from "./desktop-windows-task-relaunch";
 import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
 
@@ -134,11 +136,11 @@ async function findPtyProof(directory: string): Promise<string | null> {
 	return null;
 }
 
-export async function exerciseFakeAgent(
+async function openNewFakeTask(
 	page: Page,
 	driver: DesktopLabDriver,
-	confirmWorking = false,
-	provider: "codex" | "pi" = "codex",
+	provider: "codex" | "pi",
+	label?: string,
 ): Promise<string> {
 	await page.locator("section.kb-board").waitFor({ state: "visible" });
 	const existingTasks = new Set(
@@ -150,10 +152,10 @@ export async function exerciseFakeAgent(
 	);
 	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
 	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
-	await dialog.getByPlaceholder("Describe the task").fill("[agent-lab:idle] packaged desktop smoke");
-	await driver.inspect("agent-options");
+	await dialog.getByPlaceholder("Describe the task").fill(`[agent-lab:idle] ${label ?? "packaged desktop smoke"}`);
+	if (!label) await driver.inspect("agent-options");
 	await selectDesktopFakeHarness(dialog, provider);
-	await driver.inspect("task-dialog");
+	if (!label) await driver.inspect("task-dialog");
 	await dialog.getByRole("button", { name: "Start task", exact: true }).click();
 	await dialog.waitFor({ state: "hidden" });
 	let createdTaskId: string | undefined;
@@ -170,6 +172,16 @@ export async function exerciseFakeAgent(
 	const taskId = createdTaskId;
 	if (!taskId) throw new Error("Desktop task did not expose its identity.");
 	await page.locator(`[data-task-id="${taskId}"]`).first().click();
+	return taskId;
+}
+
+export async function exerciseFakeAgent(
+	page: Page,
+	driver: DesktopLabDriver,
+	confirmWorking = false,
+	provider: "codex" | "pi" = "codex",
+): Promise<string> {
+	const taskId = await openNewFakeTask(page, driver, provider);
 	const input = agentTerminalInput(page);
 	await input.waitFor({ state: "visible" });
 	// Activity can stay open after opening the card and hide In progress by default.
@@ -617,6 +629,7 @@ export async function runDesktopSmoke(options: {
 	mainLoss?: boolean;
 	sessionRecovery?: boolean;
 	windowsTerminalFocus?: boolean;
+	windowsTaskRelaunch?: boolean;
 	npmLaunch?: boolean;
 	manualShells?: boolean;
 	taskWorkspace?: boolean;
@@ -642,6 +655,15 @@ export async function runDesktopSmoke(options: {
 		options.reviewTask;
 	const canRunHiddenFakeScenario =
 		!options.showWindow && (options.agentMode ?? "fake") === "fake" && !otherScenarioSelected;
+	if (
+		options.windowsTaskRelaunch &&
+		(!canRunHiddenFakeScenario ||
+			options.taskWorkspace ||
+			options.appearance ||
+			options.includeAgent === false ||
+			process.platform !== "win32")
+	)
+		throw new Error("--windows-task-relaunch requires a hidden Windows fake-provider run with no other scenario.");
 	if (options.taskWorkspace && (!canRunHiddenFakeScenario || options.appearance))
 		throw new Error("--task-workspace requires a hidden run with the fake fixture and no other scenario.");
 	if (
@@ -784,6 +806,7 @@ export async function runDesktopSmoke(options: {
 				options.notifications ||
 				options.reviewTask ||
 				options.windowsTerminalFocus ||
+				options.windowsTaskRelaunch ||
 				options.performance
 			);
 		if (options.taskWorkspace) {
@@ -844,6 +867,15 @@ export async function runDesktopSmoke(options: {
 		} else if (options.reviewTask) {
 			await exerciseDesktopReviewTask(page, driver);
 			await driver.inspect("completed");
+		} else if (options.windowsTaskRelaunch) {
+			await exerciseWindowsTaskRelaunch(page, driver, {
+				createTask: (label) => openNewFakeTask(page, driver, "codex", label),
+				assertRendererIsolation,
+				setCleanupOwner: (replacement) => {
+					if (failure) throw failure; // A signal during the previous Quit must prevent a new launch.
+					driver = replacement;
+				},
+			});
 		} else if (options.windowsTerminalFocus) {
 			const taskId = await exerciseFakeAgent(page, driver);
 			await exerciseWindowsTerminalFocus(page, driver, taskId);
@@ -877,7 +909,7 @@ export async function runDesktopSmoke(options: {
 						readSecondInstanceCount: await driver.observeSecondInstances(),
 					};
 					const proof = windows
-						? await driver.proveSecondLaunch(launchOptions)
+						? await driver.proveSecondLaunch({ ...launchOptions, launchRequest: fixture.launchRequest })
 						: await proveDesktopSecondLaunch(fixture, launchOptions);
 					await writeJsonAtomic(join(fixture.manifest.artifactDir, "second-launch-proof.json"), proof);
 					await driver.inspect("second-launch");
@@ -957,6 +989,12 @@ export async function runDesktopSmoke(options: {
 					externalTarget = await prepareWindowsExternalTarget(driver);
 					await externalTarget.launch(custody.job, custody.jobMemberPid);
 				}
+				if (options.includeAgent === false && !options.nativeExperience && fixture.windowsInstallation) {
+					fixture.windowsInstallation.prepareSurvivor = () =>
+						prepareWindowsGenerationSurvivor(driver, custody.job, async () => {
+							await externalTarget?.assertAlive("after-quit");
+						});
+				}
 			}
 		}
 	} catch (error) {
@@ -976,8 +1014,8 @@ export async function runDesktopSmoke(options: {
 			const windowClose = !failure && options.manualShells && process.platform === "win32";
 			await driver.stop(failure, windowClose ? "window_close" : undefined);
 			if (!failure && !cleanupFailure && process.platform === "win32") {
-				await externalTarget?.assertAlive("after-quit");
-				await finishWindowsDesktopLifecycle(fixture, async () => {
+				if (!fixture.windowsInstallation?.replacement) await externalTarget?.assertAlive("after-quit");
+				await finishWindowsDesktopLifecycle(driver.fixture, async () => {
 					await externalTarget?.assertAlive("after-replacement");
 				});
 			}

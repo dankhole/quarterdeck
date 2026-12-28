@@ -43,7 +43,7 @@ export function registerDesktopCommand(program: Command, version: string): void 
 			const installation = await ensureDesktopInstallation({
 				version,
 				...(options.from !== undefined ? { from: options.from } : {}),
-				...(owner ? { owner } : {}),
+				...(owner ? { owner, expectedWindowsLinkPredecessor: process.env.QUARTERDECK_LINK_PREDECESSOR } : {}),
 				...(options.replaceOwner ? { replaceOwner: true } : {}),
 				onProgress: (progress) => console.log(progress.message),
 			});
@@ -90,6 +90,15 @@ export function registerDesktopCommand(program: Command, version: string): void 
 				console.log(`Version: ${installation.version}; build: ${installation.buildId}`);
 				console.log(`Owner: ${installation.owner.kind} ${installation.owner.packageRoot}`);
 				console.log(`npm prefix: ${installation.owner.prefix}`);
+				if (installation.physicalAppPath) console.log(`Selected build: ${installation.physicalAppPath}`);
+				if (status.retired?.deferred) {
+					const { count, bytes } = status.retired;
+					console.log(
+						count
+							? `Retained builds: ${count} (${Math.ceil(bytes / 1048576)} MiB). Cleanup awaits verified process exit and file identity; this does not prevent opening the selected build.`
+							: "Retired build cleanup could not be verified. This does not prevent opening the selected build.",
+					);
+				}
 			}
 			for (const line of formatLegacyDesktopMigrationGuidance(await inventoryLegacyDesktopInstallations()))
 				console.log(line);

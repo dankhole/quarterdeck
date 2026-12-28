@@ -78,8 +78,10 @@ async function inspectDesktopStage(appPath: string, stage: string) {
 }
 
 /** Bound recognized attempts, not unrelated or unverifiable entries in Programs/Applications. */
-export async function desktopStageLimitReached(appPath: string): Promise<boolean> {
-	const stages = await desktopStagePaths(appPath);
+export async function desktopStageLimitReached(appPath: string, reservation?: string): Promise<boolean> {
+	// Publish our owner marker before the final count. Concurrent preparers
+	// see one another's reservations, not just the previous downloads.
+	const stages = (await desktopStagePaths(appPath)).filter((path) => path !== reservation);
 	if (stages.length < stageLimit) return false;
 	let attempts = 0;
 	for (const stage of stages) {

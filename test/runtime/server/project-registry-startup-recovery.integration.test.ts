@@ -219,16 +219,18 @@ describe("project registry startup recovery integration", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("does not register the launch directory when native desktop startup opts out", async () => {
+	it("does not probe or register the launch directory when native desktop startup opts out", async () => {
 		const config = createRuntimeConfig();
+		const probeGitRepository = vi.fn(async () => "repository" as const);
 		registry = await createProjectRegistry({
 			cwd: "/synthetic/home",
 			registerCwdProject: false,
 			loadGlobalRuntimeConfig: async () => config,
 			loadRuntimeConfig: async () => config,
-			probeGitRepository: async () => "repository",
+			probeGitRepository,
 			pathIsDirectory: async () => true,
 		});
+		expect(probeGitRepository).not.toHaveBeenCalled();
 		expect(stateMocks.loadProjectContext).not.toHaveBeenCalled();
 		expect(registry.getActiveProjectId()).toBeNull();
 	});
@@ -353,7 +355,7 @@ describe("project registry startup recovery integration", () => {
 				manager = readyManager;
 			},
 		});
-		const beforeRecovery = vi.fn(async () => undefined);
+		const beforeRecovery = vi.fn(async () => ({ blockAllRecovery: false, blockedTasks: [] }));
 
 		await expect(registry.initializeIndexedProjectsForStartup({ beforeRecovery })).resolves.toBe(0);
 		expect(beforeRecovery).toHaveBeenCalledTimes(1);
@@ -421,6 +423,166 @@ describe("project registry startup recovery integration", () => {
 			startupRecoverySemanticStateUncertain: true,
 			warningMessage: LEGACY_STARTUP_SEMANTIC_STATE_WARNING,
 		});
+	});
+
+	async function queueRecoveryBehindCleanup() {
+		const cleanup = createDeferred();
+		const config = createRuntimeConfig();
+		registry = await createProjectRegistry({
+			cwd: "/tmp/runtime",
+			loadGlobalRuntimeConfig: async () => config,
+			loadRuntimeConfig: async () => config,
+			probeGitRepository: async (path) => (path === "/tmp/project" ? "repository" : "not_repository"),
+			pathIsDirectory: async () => true,
+			waitForStartupAgentCleanup: () => cleanup.promise,
+		});
+		manager = await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		const recovery = registry.resumeInterruptedSessions("project-1", "/tmp/project");
+		await vi.waitFor(() => expect(manager?.hasPendingTaskSessionLaunch("task-1")).toBe(true));
+		return { cleanup, recovery, queuedManager: manager, queuedRegistry: registry };
+	}
+
+	it.each(["agent resolution", "adapter preparation"])(
+		"drains %s on shutdown without spawning or consuming the saved handoff",
+		async (stage) => {
+			const gate = createDeferred();
+			const prepare = stage === "agent resolution" ? agentMocks.resolveAgentCommand : prepareAgentLaunchMock;
+			prepare.mockImplementationOnce(async () => {
+				await gate.promise;
+				return { agentId: "codex", binary: "codex", args: [], env: {} };
+			});
+			const { cleanup, recovery, queuedManager, queuedRegistry } = await queueRecoveryBehindCleanup();
+			const original = queuedManager.store.getSummary("task-1");
+			cleanup.resolve();
+			await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+			queuedRegistry.stopMaintenance();
+			const snapshot = vi.fn();
+			const drained = queuedRegistry.waitForMaintenance?.().then(snapshot);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(snapshot).not.toHaveBeenCalled();
+			gate.resolve();
+			await drained;
+			expect(snapshot).toHaveBeenCalledOnce();
+			await recovery;
+			expect(ptySessionSpawnMock).not.toHaveBeenCalled();
+			expect(queuedManager.hasPendingOwnedProcessLaunches()).toBe(false);
+			expect(queuedManager.store.getSummary("task-1")).toEqual(original);
+		},
+	);
+
+	it.each(["registered", "registration failed", "exited early"])(
+		"drains a shutdown racing a native launch (%s) and keeps custody until exact exit",
+		async (outcome) => {
+			const pidReady = createDeferred();
+			const registration = createDeferred();
+			const disposeLaunch = vi.fn(async () => {});
+			prepareAgentLaunchMock.mockResolvedValueOnce({ args: [], env: {}, cleanup: disposeLaunch });
+			const native = {
+				pid: 0,
+				wasInterrupted: () => false,
+				stop: vi.fn(),
+				matchesOwnedProcessRoot: (pid: number, identity: string) => pid === 4321 && identity === "original",
+				registerManagedProcessOwnership: vi.fn(async () => {
+					await pidReady.promise;
+					native.pid = 4321;
+					await registration.promise;
+					if (outcome === "registration failed") throw new Error("registration failed");
+				}),
+			};
+			ptySessionSpawnMock.mockReturnValueOnce(native);
+			const { cleanup, recovery, queuedManager, queuedRegistry } = await queueRecoveryBehindCleanup();
+			const original = queuedManager.store.getSummary("task-1");
+			cleanup.resolve();
+			await vi.waitFor(() => expect(native.registerManagedProcessOwnership).toHaveBeenCalledOnce());
+			const launch: MockSpawnRequest = ptySessionSpawnMock.mock.calls[0][0];
+			queuedRegistry.stopMaintenance();
+			const snapshot = vi.fn(() => queuedManager.getOwnedProcessRootPids());
+			const drained = queuedRegistry.waitForMaintenance?.().then(snapshot);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(snapshot).not.toHaveBeenCalled();
+			expect(queuedManager.hasPendingOwnedProcessLaunches()).toBe(true);
+			pidReady.resolve();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(snapshot).not.toHaveBeenCalled();
+			if (outcome === "exited early") launch.onExit?.({ exitCode: 1 });
+			registration.resolve();
+			await expect(drained).resolves.toEqual(outcome === "exited early" ? [] : [4321]);
+			await recovery;
+			expect(native.stop).not.toHaveBeenCalled();
+			expect(queuedManager.hasPendingOwnedProcessLaunches()).toBe(outcome === "registration failed");
+			expect(queuedManager.store.getSummary("task-1")).toEqual(original);
+			if (outcome !== "exited early") {
+				const [verifier] = queuedManager.getOwnedProcessRootVerifiers();
+				expect(verifier?.matches("original")).toBe(true);
+				expect(verifier?.matches("reused")).toBe(false);
+				queuedManager.markInterruptedAndStopAll({ signalProcesses: false });
+				expect(native.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true, signalProcess: false });
+				expect(queuedManager.getOwnedProcessRootPids()).toEqual([4321]);
+				expect(queuedManager.hasPendingTaskSessionLaunch("task-1")).toBe(true);
+				expect(disposeLaunch).not.toHaveBeenCalled();
+				launch.onExit?.({ exitCode: null });
+			}
+			expect(queuedManager.getOwnedProcessRootPids()).toEqual([]);
+			expect(queuedManager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
+			expect(queuedManager.store.getSummary("task-1")).toEqual(original);
+			expect(disposeLaunch).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("exhausts two nonzero automatic exits without clearing or substituting the saved conversation", async () => {
+		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {
+			queueMicrotask(() => request.onExit?.({ exitCode: 1 }));
+			return { pid: 1234, wasInterrupted: () => false, stop: vi.fn() };
+		});
+		const { cleanup, recovery, queuedManager } = await queueRecoveryBehindCleanup();
+		cleanup.resolve();
+		await recovery;
+		expect(prepareAgentLaunchMock).toHaveBeenCalledTimes(2);
+		for (const [request] of prepareAgentLaunchMock.mock.calls) {
+			expect(request).toMatchObject({ agentId: "codex", prompt: "", resumeSessionId: "session-1" });
+		}
+		expect(queuedManager.store.getSummary("task-1")).toMatchObject({
+			state: "awaiting_review",
+			reviewReason: "error",
+			pid: null,
+			startupRecoveryRequired: false,
+			resumeSessionId: "session-1",
+		});
+	});
+
+	it("honors a processless stop during cleanup and does not restore the legacy handoff on rehydration", async () => {
+		const { cleanup, recovery, queuedManager } = await queueRecoveryBehindCleanup();
+		const stopped = await queuedManager.stopTaskSessionAndWaitForExit("task-1");
+		cleanup.resolve();
+		expect(stopped.outcome).toBe("not_running");
+		expect(queuedManager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
+		await recovery;
+		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
+		if (!stopped.summary) throw new Error("Expected a stopped chat summary.");
+		queuedManager.hydrateFromRecord({ "task-1": stopped.summary });
+		expect(queuedManager.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "interrupted",
+			startupRecoveryRequired: false,
+			resumeSessionId: "session-1",
+		});
+	});
+
+	it.each(["trash", "replacement"])("rejects a stale startup selection after %s", async (change) => {
+		const state = createProjectState();
+		stateMocks.loadProjectState.mockResolvedValue(state);
+		const { cleanup, recovery } = await queueRecoveryBehindCleanup();
+		const [card] = state.board.columns[0].cards;
+		if (change === "trash") {
+			state.board.columns[0].cards = [];
+			state.board.columns[2].cards = [card];
+		} else {
+			state.board.columns[0].cards = [{ ...card, createdAt: card.createdAt + 1 }];
+		}
+		cleanup.resolve();
+		await recovery;
+		expect(workdirMocks.pathExists).not.toHaveBeenCalled();
+		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
+		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
 	});
 
 	it("never routes a persisted Claude SDK owner through native PTY startup recovery", async () => {
@@ -528,6 +690,67 @@ describe("project registry startup recovery integration", () => {
 			},
 		});
 		expect(manager?.store.getSummary("task-1")).toMatchObject({ state: "running", reviewReason: null });
+	});
+
+	it.each([true, false])("reopens Pi after a replayed StopFailure only with a prior handoff (%s)", async (open) => {
+		const state = createProjectState();
+		state.sessions["task-1"] = createTestTaskSessionSummary({
+			state: "awaiting_review",
+			reviewReason: "interrupted",
+			agentId: "pi",
+			resumeSessionId: "saved-pi-chat",
+			sessionInstanceId: "previous-launch",
+			startupRecoveryRequired: open,
+		});
+		stateMocks.loadProjectState.mockResolvedValue(state);
+		agentMocks.resolveAgentCommand.mockResolvedValue({ agentId: "pi", binary: "pi", args: [] });
+		const config = createRuntimeConfig();
+		registry = await createProjectRegistry({
+			cwd: "/tmp/runtime",
+			loadGlobalRuntimeConfig: async () => config,
+			loadRuntimeConfig: async () => config,
+			probeGitRepository: async (path) => (path === "/tmp/project" ? "repository" : "not_repository"),
+			pathIsDirectory: async () => true,
+		});
+		manager = await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		manager.applyProviderHook("task-1", {
+			taskId: "task-1",
+			projectId: "project-1",
+			event: "to_review",
+			metadata: {
+				source: "pi",
+				hookEventName: "StopFailure",
+				sessionInstanceId: "previous-launch",
+				sessionId: "saved-pi-chat",
+				turnId: "previous-turn",
+			},
+			delivery: { id: "00000000-0000-4000-8000-000000000902", occurredAt: Date.now() },
+		});
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "error",
+			startupRecoveryRequired: open,
+			pid: null,
+		});
+		const recovery = registry.resumeInterruptedSessions("project-1", "/tmp/project");
+		if (!open) {
+			await expect(recovery).resolves.toBe(0);
+			expect(ptySessionSpawnMock).not.toHaveBeenCalled();
+			return;
+		}
+		await vi.waitFor(() => expect(ptySessionSpawnMock).toHaveBeenCalledOnce());
+		const launch = prepareAgentLaunchMock.mock.calls[0][0];
+		expect(launch).toMatchObject({ agentId: "pi", prompt: "", resumeSessionId: "saved-pi-chat" });
+		manager.observeTaskSessionLaunchHook("task-1", {
+			sessionInstanceId: launch.hookSessionInstanceId,
+			sessionId: "saved-pi-chat",
+		});
+		await expect(recovery).resolves.toBe(1);
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "error",
+			startupRecoveryRequired: false,
+			pid: 1234,
+			resumeSessionId: "saved-pi-chat",
+		});
 	});
 
 	it("does not relaunch unproven legacy attention and clears its stale recovery handoff", async () => {
@@ -950,12 +1173,21 @@ describe("project registry startup recovery integration", () => {
 
 	it.each([
 		{
+			label: "failed turn with an open chat",
+			reviewReason: "error" as const,
+			warningMessage: "The last turn failed.",
+			latestHookActivity: null,
+			expectedIndicator: { reviewReady: false, needsInput: false, failure: true },
+		},
+		{
 			label: "ordinary review",
+			reviewReason: "hook" as const,
 			latestHookActivity: null,
 			expectedIndicator: { reviewReady: true, needsInput: false },
 		},
 		{
 			label: "genuine permission wait",
+			reviewReason: "hook" as const,
 			latestHookActivity: {
 				hookEventName: "PermissionRequest",
 				activityText: "Waiting for approval",
@@ -969,7 +1201,7 @@ describe("project registry startup recovery integration", () => {
 		},
 	])(
 		"recovers a persisted $label chat without changing its semantic state",
-		async ({ latestHookActivity, expectedIndicator }) => {
+		async ({ latestHookActivity, expectedIndicator, reviewReason, warningMessage = null }) => {
 			const staleState = createProjectState();
 			const inProgressColumn = staleState.board.columns.find((column) => column.id === "in_progress");
 			const reviewColumn = staleState.board.columns.find((column) => column.id === "review");
@@ -982,7 +1214,8 @@ describe("project registry startup recovery integration", () => {
 			staleState.sessions["task-1"] = createTestTaskSessionSummary({
 				taskId: "task-1",
 				state: "awaiting_review",
-				reviewReason: "hook",
+				reviewReason,
+				warningMessage,
 				agentId: "codex",
 				pid: 98_765,
 				resumeSessionId: "session-1",
@@ -1025,7 +1258,8 @@ describe("project registry startup recovery integration", () => {
 			}
 			expect(restored).toMatchObject({
 				state: "awaiting_review",
-				reviewReason: "hook",
+				reviewReason,
+				warningMessage,
 				pid: 1234,
 			});
 			expect(restored.lastHookAt).toBe(321);
@@ -1083,6 +1317,7 @@ describe("project registry startup recovery integration", () => {
 			pid: null,
 			lastHookAt: 321,
 			startupRecoveryRequired: false,
+			resumeSessionId: "session-1",
 			warningMessage: expect.stringContaining("Use Restart"),
 			latestHookActivity: {
 				hookEventName: "Stop",

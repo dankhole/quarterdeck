@@ -105,6 +105,33 @@ describe("optional desktop launch", () => {
 		});
 		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("launch requested"));
 	});
+	it("pins a Windows launch to the validated selection without starting or locking its private payload", async () => {
+		Object.defineProperty(process, "platform", { value: "win32" });
+		const appPath = join("C:/synthetic/Programs", "Quarterdeck");
+		const installId = "a1823621-e01a-42ef-ba36-1200787d2c15";
+		const metadata = join("C:/synthetic", "installation");
+		vi.mocked(validateDesktopInstallationForLaunch).mockResolvedValue({
+			...installation,
+			appPath,
+			installId,
+			physicalAppPath: join(appPath, "versions", installId, "app"),
+			receiptPath: join(metadata, "generations", installId, "receipt.json"),
+		});
+		await launchDesktop(installation.version);
+		expect(spawn).toHaveBeenCalledWith(
+			join(appPath, "Quarterdeck.exe"),
+			expect.any(Array),
+			expect.objectContaining({ cwd: metadata }),
+		);
+		const args = vi.mocked(spawn).mock.calls[0]?.[1];
+		if (!Array.isArray(args)) throw new Error("Missing launch arguments");
+		expect(readDesktopLaunchRequest(args)).toMatchObject({
+			appPath,
+			installId,
+			buildId: installation.buildId,
+			appAsarSha256: installation.appAsarSha256,
+		});
+	});
 	it.each([false, true])(
 		"starts Windows outside both the verified app and the project (managed worktree: %s)",
 		async (managed) => {

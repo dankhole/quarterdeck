@@ -7,6 +7,7 @@ export const DESKTOP_LAUNCH_PROTOCOL_VERSION = 1;
 
 /** A native project-open intent, never executable arguments or environment overrides. */
 export const desktopLaunchPathSchema = desktopAbsolutePathSchema;
+export const desktopLaunchInstallIdSchema = z.uuidv4().lowercase();
 export const desktopLaunchAppIdentitySchema = z.strictObject({
 	version: z
 		.string()
@@ -14,6 +15,8 @@ export const desktopLaunchAppIdentitySchema = z.strictObject({
 		.max(100)
 		.regex(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/u),
 	appPath: desktopLaunchPathSchema,
+	/** Required by generation-bearing hosts. Legacy and macOS requests omit it. */
+	installId: desktopLaunchInstallIdSchema.optional(),
 	arch: z.enum(["arm64", "x64"]),
 	buildId: z
 		.string()

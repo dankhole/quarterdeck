@@ -197,6 +197,7 @@ function scenario(input: DesktopLabFixture) {
 		providerSessionId: "agent-lab-task",
 		resumeKind: "fresh",
 		requestedSessionId: null,
+		promptPresent: true,
 		historyPresent: true,
 	};
 	const options = {
@@ -265,6 +266,7 @@ function recovered(input: DesktopLabFixture, before: DesktopMainLossProof): Desk
 			providerSessionId: "agent-lab-task",
 			resumeKind: "targeted",
 			requestedSessionId: "agent-lab-task",
+			promptPresent: false,
 			historyPresent: true,
 		},
 	};

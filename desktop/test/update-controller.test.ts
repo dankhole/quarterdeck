@@ -475,6 +475,22 @@ describe("native npm update controller", () => {
 		);
 	});
 
+	it.each(["appPath", "physicalAppPath", "receiptPath", "installId"] as const)(
+		"refuses a different %s even for the same build and owner",
+		async (field) => {
+			const previous = { ...installation(), physicalAppPath: "/synthetic/versions/first/app" };
+			const { controller, options } = fixture({
+				installation: previous,
+				dialogs: { message: vi.fn(async () => 2) },
+				validateInstallation: vi.fn(async () => ({ ...previous, [field]: "changed" })),
+			});
+			await controller.request("check");
+			expect(options.prepare).not.toHaveBeenCalled();
+			expect(options.requestQuit).not.toHaveBeenCalled();
+			expect(controller.getSnapshot().phase).toBe("failed");
+		},
+	);
+
 	it("revalidates the owning slot before preparing a handoff", async () => {
 		const changed = installation();
 		changed.owner = { ...changed.owner, prefix: "/synthetic/changed" };

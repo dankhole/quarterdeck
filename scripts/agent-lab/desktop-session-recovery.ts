@@ -7,13 +7,13 @@ import { type RuntimeOwnershipClaim, runtimeOwnershipClaimSchema } from "../../s
 import { runtimeTaskSessionSummarySchema } from "../../src/core/api/task-session.js";
 import { isFileSystemPathWithin } from "../../src/core/path-comparison.js";
 import { terminateProcessForTimeout } from "../../src/core/process-termination.js";
-import { desktopResourcesPath } from "../../src/desktop-install/layout.js";
 import { assertDesktopPrivateDirectory } from "../../src/desktop-install/private-directory.js";
 import { readRuntimeBootIdentity } from "../../src/server/runtime-boot-identity.js";
 import { discoverRuntimeOwner, readPriorRuntimeOwnershipClaims } from "../../src/server/runtime-ownership.js";
 import { readAcknowledgedRuntimeRecoveryBoundary } from "../../src/server/runtime-recovery-acknowledgement.js";
 import type { DesktopLabDriver } from "./desktop-driver";
 import type { DesktopLabFixture } from "./desktop-fixture";
+import { desktopLabResourcesPath } from "./desktop-types";
 import { AGENT_LAB_REPO_ROOT, writeJsonAtomic } from "./paths";
 
 const ERROR_URL = "app://quarterdeck/__desktop/error";
@@ -296,7 +296,7 @@ export async function exerciseDesktopSessionRecovery(
 			};
 		},
 		{
-			appPath: join(desktopResourcesPath(fixture.manifest.appPath, process.platform), "app.asar"),
+			appPath: join(desktopLabResourcesPath(fixture.manifest), "app.asar"),
 			userDataPath: fixture.config.userDataPath,
 			errorUrl: ERROR_URL,
 		},

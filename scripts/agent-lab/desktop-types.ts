@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { desktopResourcesPath } from "../../src/desktop-install/layout.js";
 import type { AgentLabPublicAgentConfig } from "./types";
 
 export const DesktopAgentModeSchema = z.enum(["fake", "real-codex", "real-claude"]);
@@ -50,12 +51,18 @@ export interface DesktopLabShutdownEvidence {
 	fallbackUsed: boolean;
 }
 
+export function desktopLabResourcesPath(app: Pick<DesktopLabManifest, "appPath" | "physicalAppPath">): string {
+	return desktopResourcesPath(app.physicalAppPath ?? app.appPath, process.platform);
+}
+
 export interface DesktopLabManifest {
 	schemaVersion: 1;
 	surface: "electron";
 	runId: string;
 	status: "starting" | "ready" | "stopping" | "stopped" | "failed";
 	appPath: string;
+	/** Windows dispatches from appPath but loads every resource from this immutable payload. */
+	physicalAppPath?: string;
 	executablePath: string;
 	artifactDir: string;
 	tempRoot: string;

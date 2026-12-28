@@ -75,7 +75,7 @@ export async function desktopAppTreeSha256(
 
 	async function hashFile(path: string, name: string, metadata?: nodeFs.Stats): Promise<string> {
 		metadata ??= await lstat(path);
-		if (!metadata.isFile())
+		if (!metadata.isFile() || (parallelFileStats && metadata.nlink !== 1))
 			throw new DesktopInstallationError("invalid_artifact", "The app changed while it was being verified.");
 		bytes += metadata.size;
 		if (bytes > 3 * 1024 * 1024 * 1024)
@@ -88,7 +88,13 @@ export async function desktopAppTreeSha256(
 						.digest("hex")
 				: await desktopFileSha256(path);
 		const after = await lstat(path);
-		if (after.size !== metadata.size || after.mtimeMs !== metadata.mtimeMs || after.ino !== metadata.ino) {
+		if (
+			!after.isFile() ||
+			(parallelFileStats && after.nlink !== 1) ||
+			after.size !== metadata.size ||
+			after.mtimeMs !== metadata.mtimeMs ||
+			after.ino !== metadata.ino
+		) {
 			throw new DesktopInstallationError("invalid_artifact", "The app changed while it was being verified.");
 		}
 		return JSON.stringify(["file", name, (metadata.mode & 0o111) !== 0, metadata.size, digest]);
@@ -117,7 +123,7 @@ export async function desktopAppTreeSha256(
 			}
 			const metadata = await lstat(path);
 			if (metadata.isSymbolicLink()) {
-				if (copyTo)
+				if (parallelFileStats)
 					throw new DesktopInstallationError(
 						"invalid_artifact",
 						"Windows app copies cannot contain reparse points.",

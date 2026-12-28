@@ -68,6 +68,7 @@ export const managedDesktopInstallationReceiptSchema = z
 		appTreeSha256: desktopSha256Schema,
 		windowsAppFingerprint: desktopSha256Schema.optional(),
 		windowsLauncherSha256: desktopSha256Schema.optional(),
+		windowsAdmissionIsolationSha256: desktopSha256Schema.optional(),
 		desktopLaunchProtocolVersion: z.literal(desktopLaunchProtocolVersion),
 		updatesEnabled: z.literal(false),
 		owner: desktopInstallationOwnerSchema,
@@ -94,6 +95,7 @@ export const managedDesktopInstallationReceiptSchema = z
 				mode === "local" && !receipt.signing.verified && receipt.signing.teamId === null && receipt.release === null
 			);
 		return (
+			receipt.windowsAdmissionIsolationSha256 === undefined &&
 			receipt.release !== null &&
 			(mode === "signed"
 				? receipt.signing.verified && receipt.signing.teamId !== null

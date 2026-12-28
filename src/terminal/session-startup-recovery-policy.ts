@@ -79,7 +79,7 @@ function deriveRecoverySemanticState(
 
 	if (
 		summary.state === "awaiting_review" &&
-		(summary.reviewReason === "hook" || summary.reviewReason === "attention")
+		(summary.reviewReason === "hook" || summary.reviewReason === "attention" || summary.reviewReason === "error")
 	) {
 		return {
 			state: "awaiting_review",
@@ -159,6 +159,7 @@ export function deriveStartupRecoveryPolicy(summary: RuntimeTaskSessionSummary):
 		!hasRecoverableInteraction;
 	const hasExactConversation = Boolean(summary.resumeSessionId?.trim());
 	const required =
+		summary.state !== "idle" &&
 		!hasUnprovenAttention &&
 		(summary.startupRecoveryRequired === true ||
 			summary.state === "running" ||
@@ -169,7 +170,11 @@ export function deriveStartupRecoveryPolicy(summary: RuntimeTaskSessionSummary):
 							hasExactConversation ||
 							indicator.needsInput ||
 							hasRecoverableInteraction)) ||
-					(summary.reviewReason === "interrupted" && summary.pid !== null && hasExactConversation))));
+					// A failed or interrupted turn can still have an open chat. Don't
+					// reopen a stopped one merely because its conversation ID survived.
+					((summary.reviewReason === "interrupted" || summary.reviewReason === "error") &&
+						summary.pid !== null &&
+						hasExactConversation))));
 	const fallbackReviewState: StartupRecoveryReviewState | null =
 		summary.state === "awaiting_review" && indicator.reviewReady
 			? {

@@ -140,9 +140,17 @@ export class DesktopQuitCoordinator {
 			if (!(await this.ensureSeal(reason === "update" ? "quit" : reason))) return { kind: "cancelled" };
 			return { kind: "clean" };
 		}
-		// A live helper may deliberately retain custody after incomplete cleanup. Only
-		// authenticated persistence fence/drain proof permits abandoning it.
-		if (reason === "quit" && this.canForceQuit()) return await this.forceQuit();
+		// Startup may have refused prior custody while Quit was waiting for the
+		// helper to exit. This closes only the startup screen, never an update.
+		if (reason === "quit" && this.options.cleanupState() === "recovery_refused") {
+			if (!(await this.ensureSeal(reason)) || this.options.cleanupState() !== "recovery_refused")
+				return { kind: "cancelled" };
+			return { kind: "clean" };
+		}
+		// A late receipt can change the supervisor's state after this wait expired.
+		// Never turn a timeout into an invitation to abandon the helper.
+		if (reason === "quit" && !outcome.reasons.includes("deadline") && this.canForceQuit())
+			return await this.forceQuit();
 		await this.options.inform("shutdown_incomplete");
 		return { kind: "cancelled" };
 	}

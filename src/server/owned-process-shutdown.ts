@@ -1,4 +1,9 @@
 import type { RuntimeOwnedProcessShutdownOutcome } from "../core/api/runtime-shutdown.js";
+import {
+	terminateNativeWindowsProcess,
+	WindowsSnapshotError,
+	windowsSnapshotReader,
+} from "../core/windows-native-process-snapshot.js";
 import { WINDOWS_TREE_DRAIN_MS } from "../core/windows-process-timing.js";
 import {
 	compareOwnedProcessBirth,
@@ -32,6 +37,13 @@ export interface StopRuntimeOwnedProcessTreesOptions {
 	signal?: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
 	/** One bounded, metadata-only report per settled incomplete attempt. */
 	onUnconfirmed?: (report: OwnedProcessShutdownBlockers) => void;
+	onObservationTiming?: (report: {
+		reader: "native" | "cim" | "system";
+		initialMs: number | null;
+		verificationCount: number;
+		verificationMs: number;
+		drainMs: number;
+	}) => void;
 }
 
 export interface OwnedProcessTreeEvidence {
@@ -48,6 +60,12 @@ interface OwnedProcessTreeStop {
 export interface OwnedProcessShutdownBlockers {
 	reason: "snapshot_failed" | "deadline" | "coverage_gap";
 	targetCount: number;
+	snapshot?: {
+		phase: "initial" | "verification";
+		reader: "native" | "cim" | "system";
+		failure: WindowsSnapshotError["failure"];
+		durationMs: number;
+	};
 	coverageUncertain: boolean;
 	blockerCount: number;
 	blockers: Array<{
@@ -61,7 +79,13 @@ export interface OwnedProcessShutdownBlockers {
 }
 
 function sameIdentity(left: OwnedProcessSnapshot, right: OwnedProcessSnapshot): boolean {
-	return left.pid === right.pid && left.creationIdentity === right.creationIdentity;
+	if (left.pid !== right.pid || left.creationIdentity !== right.creationIdentity) return false;
+	// Native Windows observations can distinguish births within one CIM microsecond.
+	return (
+		left.birthTime?.clock !== "windows" ||
+		right.birthTime?.clock !== "windows" ||
+		left.birthTime.value === right.birthTime.value
+	);
 }
 
 function ancestry(
@@ -138,6 +162,7 @@ function hasUncapturedWindowsOrphan(
 export function createRuntimeOwnedProcessShutdown(
 	options: Omit<StopRuntimeOwnedProcessTreesOptions, "stopSessions">,
 ): OwnedProcessTreeStop {
+	const reader = () => (process.platform === "win32" ? (windowsSnapshotReader() ? "native" : "cim") : "system");
 	const windowsSiblingRoots = new Set<OwnedProcessSnapshot>();
 	const signal = options.signal ?? ((pid, name) => process.kill(pid, name));
 	const runtimePid = options.runtimePid ?? process.pid;
@@ -149,7 +174,10 @@ export function createRuntimeOwnedProcessShutdown(
 	let stopped = false;
 	let observed = new Map<number, OwnedProcessSnapshot>();
 	const unverifiedRoots = new Set<number>();
-	const unconfirmed = (reason: OwnedProcessShutdownBlockers["reason"]): RuntimeOwnedProcessShutdownOutcome => {
+	const unconfirmed = (
+		reason: OwnedProcessShutdownBlockers["reason"],
+		snapshot?: OwnedProcessShutdownBlockers["snapshot"],
+	): RuntimeOwnedProcessShutdownOutcome => {
 		const blockers: OwnedProcessShutdownBlockers["blockers"] = [];
 		let blockerCount = 0;
 		const append = (blocker: OwnedProcessShutdownBlockers["blockers"][number]) => {
@@ -194,6 +222,7 @@ export function createRuntimeOwnedProcessShutdown(
 			options.onUnconfirmed?.({
 				reason,
 				targetCount: targets?.length ?? 0,
+				...(snapshot ? { snapshot } : {}),
 				coverageUncertain: uncertain,
 				blockerCount,
 				blockers,
@@ -209,12 +238,20 @@ export function createRuntimeOwnedProcessShutdown(
 		timeoutOverride?: number,
 	): Promise<RuntimeOwnedProcessShutdownOutcome> => {
 		const requestedAt = Date.now();
+		const snapshotFailure = (phase: "initial" | "verification", started: number, error: unknown) =>
+			unconfirmed("snapshot_failed", {
+				phase,
+				reader: reader(),
+				failure: error instanceof WindowsSnapshotError ? error.failure : "query_failed",
+				durationMs: Math.max(0, Math.round(performance.now() - started)),
+			});
 		if (!originalRoots) {
 			verifiers = options.getRootVerifiers?.() ?? [];
 			originalRoots = new Set(options.getRootPids());
 			uncertain = options.hasPendingLaunches?.() ?? false;
 		}
 		if (!targets) {
+			const started = performance.now();
 			try {
 				const rows = await checkedSnapshot(snapshot);
 				const currentRoots = new Set(options.getRootPids());
@@ -262,12 +299,12 @@ export function createRuntimeOwnedProcessShutdown(
 				if (forest.possible.length !== forest.owned.length) uncertain = true;
 				if (retainedTargets.length > 0 && hasUncapturedWindowsOrphan(targets, byPid)) uncertain = true;
 				observed = new Map(targets.map((row) => [row.pid, row]));
-			} catch {
+			} catch (error) {
 				// Without a full initial snapshot even unknown direct runtime children
 				// may have orphaned. No later empty root list can repair that gap.
 				uncertain = true;
 				stopSessions();
-				return unconfirmed("snapshot_failed");
+				return snapshotFailure("initial", started, error);
 			}
 		}
 		// Lifecycle semantics precede signals, but process disposal belongs here alone.
@@ -277,14 +314,16 @@ export function createRuntimeOwnedProcessShutdown(
 		const windowsTree = targets.some((target) => target.birthTime?.clock === "windows");
 		const timeoutMs = timeoutOverride ?? options.timeoutMs ?? (windowsTree ? WINDOWS_TREE_DRAIN_MS : 4_000);
 		const graceMs = options.graceMs ?? 500;
+		const native = reader() === "native";
 		const termSent = new Set<number>();
 		const killSent = new Set<number>();
 		while (true) {
 			let rows: OwnedProcessSnapshot[];
+			const started = performance.now();
 			try {
 				rows = await checkedSnapshot(snapshot);
-			} catch {
-				return unconfirmed("snapshot_failed");
+			} catch (error) {
+				return snapshotFailure("verification", started, error);
 			}
 			const byPid = new Map(rows.map((row) => [row.pid, row]));
 			// Adopt children forked during shutdown only from still-identical owned parents.
@@ -358,11 +397,25 @@ export function createRuntimeOwnedProcessShutdown(
 					continue;
 				}
 				const force = Date.now() - startedAt >= graceMs;
-				const sent = force ? killSent : termSent;
+				// Windows has one exact-handle operation, not escalating signals.
+				const sent = native || force ? killSent : termSent;
 				if (sent.has(target.pid)) continue;
 				try {
-					signal(target.pid, force ? "SIGKILL" : "SIGTERM");
-					sent.add(target.pid);
+					if (native) {
+						const remainingMs = timeoutMs - (Date.now() - startedAt);
+						if (remainingMs <= 0) return unconfirmed("deadline");
+						if (target.birthTime?.clock !== "windows") {
+							uncertain = true;
+							continue;
+						}
+						// Serial, awaited and bounded by the shared deadline. Never fall
+						// back to signalling a PID or launch a second helper on failure.
+						sent.add(target.pid);
+						await terminateNativeWindowsProcess(target.pid, target.birthTime.value, remainingMs);
+					} else {
+						signal(target.pid, force ? "SIGKILL" : "SIGTERM");
+						sent.add(target.pid);
+					}
 				} catch {
 					/* Absence is proved by the next snapshot, never by a failed signal. */
 				}
@@ -379,14 +432,39 @@ export function createRuntimeOwnedProcessShutdown(
 		inFlight ??= Promise.resolve()
 			.then(async () => {
 				const session = new OwnedProcessSnapshotSession();
+				const query = options.snapshot ?? (() => queryOwnedProcessSnapshot(session));
+				const started = performance.now();
+				let initialMs: number | null = null;
+				let verificationMs = 0;
+				let verificationCount = 0;
+				const observe = async () => {
+					const before = performance.now();
+					try {
+						return await query();
+					} finally {
+						const elapsed = performance.now() - before;
+						if (!targets) initialMs = Math.round(elapsed);
+						else {
+							verificationCount++;
+							verificationMs += elapsed;
+						}
+					}
+				};
 				try {
-					return await attempt(
-						options.snapshot ?? (() => queryOwnedProcessSnapshot(session)),
-						stopSessions,
-						timeoutMs,
-					);
+					return await attempt(observe, stopSessions, timeoutMs);
 				} finally {
 					await session.close();
+					try {
+						options.onObservationTiming?.({
+							reader: reader(),
+							initialMs,
+							verificationCount,
+							verificationMs: Math.round(verificationMs),
+							drainMs: Math.round(performance.now() - started),
+						});
+					} catch {
+						/* Observability never grants or revokes custody. */
+					}
 				}
 			})
 			.then(

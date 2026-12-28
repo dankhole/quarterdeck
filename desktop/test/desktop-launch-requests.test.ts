@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
-import { DesktopLaunchRequests, desktopLaunchRefusal } from "../src/desktop-launch-requests.js";
+import { DesktopLaunchRequests, desktopInstanceRequest, desktopLaunchRefusal } from "../src/desktop-launch-requests.js";
 
 const request: DesktopLaunchRequest = {
 	schemaVersion: 1,
@@ -60,6 +60,24 @@ describe("first and subsequent npm desktop launch requests", () => {
 		const launches = new DesktopLaunchRequests(request, open);
 		expect(launches.accept({ ...request, ...change })).toContain("Quit");
 		expect(open).not.toHaveBeenCalled();
+	});
+	it("refuses stale and unpinned requests even across byte-identical installations", () => {
+		const { projectPath: _project, schemaVersion: _schema, ...identity } = request;
+		const selected = { ...identity, installId: "a1823621-e01a-42ef-ba36-1200787d2c15" };
+		const focus = desktopInstanceRequest(null, selected);
+		expect(focus).toEqual({ ...selected, schemaVersion: 1 });
+		expect(desktopInstanceRequest(null, identity)).toBeNull();
+		expect(desktopLaunchRefusal(focus, selected)).toBeNull();
+		expect(desktopLaunchRefusal(focus, identity)).toContain("different Quarterdeck app");
+		const open = vi.fn(() => true);
+		const launches = new DesktopLaunchRequests(selected, open);
+		expect(launches.accept(request)).toContain("different Quarterdeck app");
+		expect(launches.accept({ ...request, installId: "5390066c-facb-45c0-b5c8-f30fb36077e6" })).toContain(
+			"different Quarterdeck app",
+		);
+		expect(open).not.toHaveBeenCalled();
+		expect(launches.accept({ ...request, installId: selected.installId })).toBeNull();
+		expect(open).toHaveBeenCalledExactlyOnceWith(request.projectPath);
 	});
 	it("rejects older unsupported apps and invalid envelopes with actionable guidance", () => {
 		expect(desktopLaunchRefusal(request, null)).toContain("does not support npm launch requests");

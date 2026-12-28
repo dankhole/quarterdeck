@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { WindowsSnapshotError } from "../core/windows-native-process-snapshot.js";
 import {
 	queryWindowsProcessTreeSnapshot,
 	WINDOWS_PROCESS_TREE_PROBE_SCRIPT,
@@ -57,9 +58,15 @@ export function createWindowsOwnedProcessProbe() {
 		async snapshot() {
 			const rows = await queryWindowsProcessTreeSnapshot(async (_pids, _all, timeoutMs) => {
 				if (failed || pending || !timeoutMs) throw new Error("Windows process probe is unavailable.");
-				return await new Promise<WindowsProcessSnapshotResult>((resolve) => {
+				return await new Promise<WindowsProcessSnapshotResult>((resolve, reject) => {
 					// Only the first request pays for PowerShell startup and module loading.
-					const timer = setTimeout(fail, warmed ? WINDOWS_WARM_SNAPSHOT_MS : timeoutMs);
+					const timer = setTimeout(
+						() => {
+							reject(new WindowsSnapshotError("timeout"));
+							fail();
+						},
+						warmed ? WINDOWS_WARM_SNAPSHOT_MS : timeoutMs,
+					);
 					pending = (result) => {
 						clearTimeout(timer);
 						pending = undefined;
@@ -76,7 +83,7 @@ export function createWindowsOwnedProcessProbe() {
 				probes[0]?.parentPid !== process.pid ||
 				!rows.some((row) => row.pid === process.pid && row.creationTime)
 			) {
-				throw new Error("Windows process probe returned an incomplete snapshot.");
+				throw new WindowsSnapshotError("observer_missing");
 			}
 			warmed = true;
 			return rows.filter((row) => row.pid !== child.pid);

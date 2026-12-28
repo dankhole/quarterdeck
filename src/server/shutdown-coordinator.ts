@@ -8,7 +8,7 @@ import {
 	type RuntimeTaskSessionSummary,
 } from "../core";
 import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
-import { listProjectIndexEntries, loadSavedProjectStateById, saveProjectSessions } from "../state";
+import { listProjectIndexEntries, loadSavedProjectStateById, saveProjectSessionsById } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { ProjectRegistry } from "./project-registry";
 
@@ -23,10 +23,18 @@ export interface RuntimeShutdownCoordinatorDependencies {
 	};
 	warn: (message: string) => void;
 	closeRuntimeServer: () => Promise<void>;
+	/** Only non-signalling cleanup is safe while processes remain unconfirmed. */
+	closeWithoutProcessConfirmation?: () => Promise<void>;
+	/** Preserve original causes for failed startup, including failures after a deadline report. */
+	onCleanupError?: (error: unknown) => void;
+	onPhaseTiming?: (report: { preparationMs: number; persistenceMs: number; processOnlyRetry: boolean }) => void;
 	/** Fence/drain automatic writers before final projection, even after failed preparation. */
 	stopPersistenceForShutdown?: () => Promise<void>;
-	/** A prior attempt finalized persistence; retries must not reopen durable writers. */
+	/** No persistence authority (direct server rollback or a retry after finalized persistence). */
 	persistenceAlreadyStopped?: boolean;
+	/** An already interrupted and persisted session set must not be projected twice. */
+	processOnlyRetry?: boolean;
+	ownershipCurrent?: () => boolean;
 	/** Finalized state cannot be repaired by a later process-only cleanup attempt. */
 	finalizedPersistenceFailures?: readonly RuntimeFinalizedPersistenceFailure[];
 	/** Reject new mutations and drain runtime producers before the final session snapshot. */
@@ -57,7 +65,7 @@ export interface RuntimeShutdownResult {
  * and `--continue` works on resume.
  */
 async function persistInterruptedSessions(
-	projectPath: string,
+	projectId: string,
 	interruptedTaskIds: string[],
 	options: {
 		projectState: RuntimeProjectStateResponse;
@@ -99,7 +107,7 @@ async function persistInterruptedSessions(
 			};
 		}
 	}
-	await saveProjectSessions(projectPath, pruneOrphanSessionsForPersist(nextSessions, projectState.board));
+	await saveProjectSessionsById(projectId, pruneOrphanSessionsForPersist(nextSessions, projectState.board));
 }
 
 /** Review reasons whose semantic meaning must survive shutdown unchanged. */
@@ -114,10 +122,9 @@ const TERMINAL_REVIEW_REASONS = new Set<RuntimeTaskSessionReviewReason>([
 
 function shouldInterruptSessionOnShutdown(summary: RuntimeTaskSessionSummary): boolean {
 	if (summary.reviewReason === "interrupted") {
-		// markInterruptedAndStopAll() mutates active in-memory summaries before
-		// shutdown persistence runs. Those already-interrupted summaries are the
-		// exact records startup resume needs on disk.
-		return true;
+		// An unavailable or unhydrated project's disk state can also describe an
+		// intentional Stop. A conversation ID alone is not an open-chat handoff.
+		return summary.pid !== null || summary.startupRecoveryRequired === true;
 	}
 	if (summary.state === "running") {
 		return true;
@@ -161,10 +168,10 @@ async function persistShutdownSessions(
 	deps: RuntimeShutdownCoordinatorDependencies,
 	managedProjects: ReturnType<ProjectRegistry["listManagedProjects"]>,
 	interruptedSummaries: Map<TerminalSessionManager, RuntimeTaskSessionSummary[]>,
-	recordFailure: (reason: RuntimeShutdownIncompleteReason, message: string) => void,
+	recordFailure: (reason: RuntimeShutdownIncompleteReason, message: string, error: unknown) => void,
 ): Promise<void> {
 	const interruptedByProject: Array<{
-		projectPath: string;
+		projectId: string;
 		interruptedTaskIds: string[];
 		projectState: RuntimeProjectStateResponse;
 		resolveSummary?: (taskId: string) => RuntimeTaskSessionSummary | null;
@@ -172,13 +179,10 @@ async function persistShutdownSessions(
 	const managedProjectIds = new Set<string>();
 	const persistenceAllowed = () => deps.persistenceAllowed?.() ?? true;
 
-	for (const { projectId, projectPath, terminalManager } of managedProjects) {
+	for (const { projectId, terminalManager } of managedProjects) {
 		if (!persistenceAllowed()) return;
 		const interrupted = interruptedSummaries.get(terminalManager) ?? [];
 		const interruptedTaskIds = new Set(collectShutdownInterruptedTaskIds(interrupted, terminalManager));
-		if (!projectPath) {
-			continue;
-		}
 		managedProjectIds.add(projectId);
 		try {
 			const projectState = await loadSavedProjectStateById(projectId);
@@ -187,7 +191,7 @@ async function persistShutdownSessions(
 				interruptedTaskIds.add(taskId);
 			}
 			interruptedByProject.push({
-				projectPath,
+				projectId,
 				interruptedTaskIds: Array.from(interruptedTaskIds),
 				projectState,
 				resolveSummary: (taskId) => terminalManager.store.getSummary(taskId),
@@ -196,7 +200,8 @@ async function persistShutdownSessions(
 			const message = error instanceof Error ? error.message : String(error);
 			recordFailure(
 				"persistence_failed",
-				`Could not load project state for ${projectPath} during shutdown cleanup. ${message}`,
+				`Could not load project state for ${projectId} during shutdown cleanup. ${message}`,
+				error,
 			);
 		}
 	}
@@ -205,7 +210,11 @@ async function persistShutdownSessions(
 	try {
 		indexedProjects = await listProjectIndexEntries();
 	} catch (error) {
-		recordFailure("persistence_failed", `Could not load the project index during shutdown cleanup. ${String(error)}`);
+		recordFailure(
+			"persistence_failed",
+			`Could not load the project index during shutdown cleanup. ${String(error)}`,
+			error,
+		);
 	}
 	for (const indexed of indexedProjects) {
 		if (!persistenceAllowed()) return;
@@ -222,7 +231,7 @@ async function persistShutdownSessions(
 				continue;
 			}
 			interruptedByProject.push({
-				projectPath: indexed.repoPath,
+				projectId: indexed.projectId,
 				interruptedTaskIds,
 				projectState,
 			});
@@ -230,7 +239,8 @@ async function persistShutdownSessions(
 			const message = error instanceof Error ? error.message : String(error);
 			recordFailure(
 				"persistence_failed",
-				`Could not load project state for ${indexed.repoPath} during shutdown cleanup. ${message}`,
+				`Could not load project state for ${indexed.projectId} during shutdown cleanup. ${message}`,
+				error,
 			);
 		}
 	}
@@ -239,14 +249,15 @@ async function persistShutdownSessions(
 		interruptedByProject.map(async (entry) => {
 			if (!persistenceAllowed()) return;
 			try {
-				await persistInterruptedSessions(entry.projectPath, entry.interruptedTaskIds, {
+				await persistInterruptedSessions(entry.projectId, entry.interruptedTaskIds, {
 					projectState: entry.projectState,
 					resolveSummary: entry.resolveSummary,
 				});
 			} catch (error) {
 				recordFailure(
 					"persistence_failed",
-					`Could not persist interrupted sessions for ${entry.projectPath}. ${String(error)}`,
+					`Could not persist interrupted sessions for ${entry.projectId}. ${String(error)}`,
+					error,
 				);
 			}
 		}),
@@ -263,12 +274,15 @@ export async function shutdownRuntimeServer(
 	deps: RuntimeShutdownCoordinatorDependencies,
 ): Promise<RuntimeShutdownResult> {
 	const reasons = new Set<RuntimeShutdownIncompleteReason>(deps.finalizedPersistenceFailures);
-	const recordFailure = (reason: RuntimeShutdownIncompleteReason, message: string) => {
+	const recordFailure = (reason: RuntimeShutdownIncompleteReason, message: string, error?: unknown) => {
 		reasons.add(reason);
+		if (error !== undefined) deps.onCleanupError?.(error);
 		deps.warn(message);
 	};
 	const checkOwnership = () => {
-		const allowed = deps.persistenceAllowed?.() ?? true;
+		const allowed = deps.processOnlyRetry
+			? (deps.ownershipCurrent?.() ?? deps.persistenceAllowed?.() ?? true)
+			: (deps.persistenceAllowed?.() ?? true);
 		if (!allowed) reasons.add("ownership_lost");
 		return allowed;
 	};
@@ -286,40 +300,50 @@ export async function shutdownRuntimeServer(
 	const quiescence: Promise<void>[] = [];
 	let sessionsStopped = false;
 	const stopSessions = () => {
-		if (sessionsStopped) return;
+		if (sessionsStopped || deps.processOnlyRetry) return;
 		sessionsStopped = true;
 		for (const { terminalManager } of managedProjects) {
 			try {
-				terminalManager.stopReconciliation();
-				if (!deps.skipSessionCleanup) {
-					interruptedSummaries.set(
-						terminalManager,
-						terminalManager.markInterruptedAndStopAll({ signalProcesses: false }),
-					);
-					quiescence.push(
-						terminalManager.waitForShutdownQuiescence().catch((error) => {
-							recordFailure(
-								"quiescence_failed",
-								`Managed session shutdown preparation failed. ${String(error)}`,
-							);
-						}),
-					);
-				}
+				interruptedSummaries.set(
+					terminalManager,
+					terminalManager.markInterruptedAndStopAll({ signalProcesses: false }),
+				);
+				quiescence.push(
+					terminalManager.waitForShutdownQuiescence().catch((error) => {
+						recordFailure(
+							"quiescence_failed",
+							`Managed session shutdown preparation failed. ${String(error)}`,
+							error,
+						);
+					}),
+				);
 			} catch (error) {
-				recordFailure("quiescence_failed", `Could not stop managed sessions during shutdown. ${String(error)}`);
+				recordFailure(
+					"quiescence_failed",
+					`Could not stop managed sessions during shutdown. ${String(error)}`,
+					error,
+				);
 			}
 		}
 	};
+	const started = performance.now();
+	let preparationMs = 0;
+	let persistenceStarted: number | undefined;
 	const preparation = (async () => {
 		try {
 			deps.projectRegistry.stopMaintenance?.();
+		} catch (error) {
+			recordFailure("quiescence_failed", `Could not stop runtime maintenance. ${String(error)}`, error);
+		}
+		try {
 			await deps.prepareForShutdown?.();
 		} catch (error) {
-			recordFailure("quiescence_failed", `Could not prepare runtime shutdown. ${String(error)}`);
+			recordFailure("quiescence_failed", `Could not prepare runtime shutdown. ${String(error)}`, error);
 		}
 	})();
 	const ownedProcesses = (async () => {
 		await preparation;
+		preparationMs = Math.round(performance.now() - started);
 		// A producer admitted before ingress closed may register a manager or
 		// spawn a helper while draining. Snapshot the settled set, never an
 		// enumeration captured concurrently with that drain.
@@ -327,7 +351,16 @@ export async function shutdownRuntimeServer(
 			managedProjects = deps.projectRegistry.listManagedProjects();
 			deps.beforeProcessSnapshot?.();
 		} catch (error) {
-			recordFailure("quiescence_failed", `Could not fence runtime process launches. ${String(error)}`);
+			recordFailure("quiescence_failed", `Could not fence runtime process launches. ${String(error)}`, error);
+		}
+		// Reconciliation must not retire or replace an owner during the asynchronous
+		// tree snapshot. Session interruption still belongs to the post-capture callback.
+		for (const { terminalManager } of managedProjects) {
+			try {
+				terminalManager.stopReconciliation();
+			} catch (error) {
+				recordFailure("quiescence_failed", `Could not stop session reconciliation. ${String(error)}`, error);
+			}
 		}
 		if (deps.skipSessionCleanup) return;
 		try {
@@ -341,7 +374,7 @@ export async function shutdownRuntimeServer(
 				);
 			}
 		} catch (error) {
-			recordFailure("processes_unconfirmed", `Owned process shutdown failed. ${String(error)}`);
+			recordFailure("processes_unconfirmed", `Owned process shutdown failed. ${String(error)}`, error);
 		} finally {
 			stopSessions();
 		}
@@ -349,9 +382,9 @@ export async function shutdownRuntimeServer(
 	const cleanup = (async () => {
 		try {
 			await ownedProcesses;
-			if (deps.skipSessionCleanup) stopSessions();
 			await Promise.all(quiescence);
 		} finally {
+			persistenceStarted = performance.now();
 			// A previously admitted automatic writer must not overwrite the final
 			// interrupted-session projection. Drain it before even reading that
 			// projection, including when the process owner could not finish.
@@ -359,7 +392,7 @@ export async function shutdownRuntimeServer(
 				try {
 					await deps.stopPersistenceForShutdown?.();
 				} catch (error) {
-					recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`);
+					recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`, error);
 				}
 			}
 		}
@@ -371,20 +404,31 @@ export async function shutdownRuntimeServer(
 		await persistShutdownSessions(deps, managedProjects, interruptedSummaries, recordFailure);
 		checkOwnership();
 	})().catch((error) => {
-		recordFailure("persistence_failed", `Runtime shutdown cleanup failed. ${String(error)}`);
+		recordFailure("persistence_failed", `Runtime shutdown cleanup failed. ${String(error)}`, error);
 	});
 	// Preparation fences ingress synchronously. A deadline reports incomplete
 	// while cleanup continues; it must never trigger owner signals before the
 	// admitted producer drain and exact process snapshot have completed.
 	const close = (async () => {
 		await cleanup;
+		try {
+			deps.onPhaseTiming?.({
+				preparationMs,
+				persistenceMs: persistenceStarted === undefined ? 0 : Math.round(performance.now() - persistenceStarted),
+				processOnlyRetry: deps.processOnlyRetry === true,
+			});
+		} catch {
+			/* Diagnostics must never prevent resource cleanup. */
+		}
 		// Owner disposal may signal roots. Never race it against unconfirmed
 		// descendants or discard the live owners needed by a later retry.
-		if (reasons.has("processes_unconfirmed")) return;
+		const closeServer = reasons.has("processes_unconfirmed")
+			? deps.closeWithoutProcessConfirmation
+			: deps.closeRuntimeServer;
 		try {
-			await deps.closeRuntimeServer();
+			await closeServer?.();
 		} catch (error) {
-			recordFailure("server_close_failed", `Runtime server close failed. ${String(error)}`);
+			recordFailure("server_close_failed", `Runtime server close failed. ${String(error)}`, error);
 		}
 	})();
 	const completion = (async () => {

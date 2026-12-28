@@ -784,7 +784,6 @@ describe("TerminalSessionManager auto-restart", () => {
 
 		manager.finalizeStartupRecoveryFailure("task-1", recoveryToken, {
 			processStillRunning: true,
-			clearResumeSessionId: false,
 			warningMessage: "Recovery remains unconfirmed.",
 			fallbackReviewState: null,
 		});
@@ -833,6 +832,7 @@ describe("TerminalSessionManager auto-restart", () => {
 		});
 		const recoveryToken = "recovery-token";
 		manager.beginStartupRecovery("task-1", recoveryToken);
+		manager.store.update("task-1", { startupRecoveryRequired: true });
 		await manager.startTaskSessionWithReadiness({
 			taskId: "task-1",
 			agentId: "codex",
@@ -855,6 +855,11 @@ describe("TerminalSessionManager auto-restart", () => {
 
 		expect(ptySessionSpawnMock).toHaveBeenCalledTimes(1);
 		expect(manager.isStartupRecoveryCurrent("task-1", recoveryToken)).toBe(true);
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			pid: null,
+			startupRecoveryRequired: true,
+			resumeSessionId: "codex-session-1",
+		});
 	});
 
 	it("does not replay a prompt after a clean targeted resume exits before readiness", async () => {

@@ -12,6 +12,7 @@ import {
 } from "./desktop-install/index.js";
 import { desktopGlobalPackageSlot } from "./desktop-install/layout.js";
 import { formatLegacyDesktopMigrationGuidance, inventoryLegacyDesktopInstallations } from "./desktop-install/legacy.js";
+import { type WindowsSelection, windowsSelectionSchema } from "./desktop-install/windows-selection.js";
 import { isDesktopRelease } from "./distribution-policy.js";
 import { readLaunchEnvironment } from "./launch-environment.js";
 import { supportsDesktopHost } from "./launch-policy.js";
@@ -71,8 +72,42 @@ export function npmInstallRecoveryMessage(version: string, reason: string): stri
 	return `${reason}\nRetry: ${process.platform === "win32" ? "$env:QUARTERDECK_INSTALL_MODE='desktop';" : "QUARTERDECK_INSTALL_MODE=desktop"} npm install -g quarterdeck@${version} --foreground-scripts\nIf the CLI remains available: quarterdeck desktop install\nFor an owning-prefix conflict, quit the existing app and use the intended prefix's CLI with desktop install --replace-owner. If npm removed that CLI, reinstall with --ignore-scripts first, then run the explicit desktop repair command; skipping scripts does not install a working app.`;
 }
 
-export async function installNpmDesktopPair(version: string, owner: DesktopInstallationOwner): Promise<void> {
-	const installation = await ensureDesktopInstallation({ version, owner });
+/** This value can only restrict installation. It supplies no owner, path, or authority to install. */
+function expectedWindowsSelection({
+	env,
+	platform,
+}: Pick<NpmInstallContext, "env" | "platform">): WindowsSelection | undefined {
+	const raw = env.QUARTERDECK_EXPECTED_WINDOWS_SELECTION;
+	if (platform !== "win32" || raw === undefined) return undefined;
+	// The updater sends compact, canonical JSON. Reject duplicate keys, malformed values
+	// and extra fields rather than silently falling back to an unconstrained install.
+	if (raw.length <= 512) {
+		try {
+			const selection = windowsSelectionSchema.parse(JSON.parse(raw));
+			if (JSON.stringify(selection) === raw) return selection;
+		} catch {
+			// Do not echo untrusted environment contents in lifecycle output.
+		}
+	}
+	throw new DesktopInstallationError("installation_changed", "The expected Windows installation selector is invalid.");
+}
+
+export async function installNpmDesktopPair(
+	version: string,
+	owner: DesktopInstallationOwner,
+	context: Pick<NpmInstallContext, "env" | "platform"> = process,
+): Promise<void> {
+	const expected = expectedWindowsSelection(context);
+	const installation = await ensureDesktopInstallation({
+		version,
+		owner,
+		...(expected ? { expectedWindowsSelection: expected } : {}),
+	});
+	if (expected && (!installation.physicalAppPath || installation.installId === expected.installId))
+		throw new DesktopInstallationError(
+			"installation_changed",
+			"The Windows update did not activate a new generation.",
+		);
 	if (installation.cleanupPending) {
 		const status = await getDesktopInstallationStatus({ owner });
 		if (status.state !== "ready" || status.pending)
@@ -91,6 +126,12 @@ export async function installNpmDesktopPair(version: string, owner: DesktopInsta
 	}
 	for (const line of formatLegacyDesktopMigrationGuidance(await inventoryLegacyDesktopInstallations()))
 		console.log(line);
+	// The foreground npm worker needs positive hook completion, not just a zero
+	// exit and a matching version that another installer could have published.
+	if (expected)
+		console.log(
+			`[quarterdeck-install] Windows generation ${expected.installId} replaced by ${installation.installId}.`,
+		);
 }
 
 async function run(): Promise<void> {

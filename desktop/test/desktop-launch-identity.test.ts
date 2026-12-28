@@ -10,12 +10,16 @@ afterEach(async () => {
 	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(protocolVersion: number | undefined = 1) {
+async function fixture(protocolVersion: number | undefined = 1, installId?: string) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "quarterdeck-launch-identity-")));
 	roots.push(root);
 	const appPath = join(root, "Quarterdeck.app");
 	const platform = process.platform === "win32" ? "win32" : "darwin";
-	const resources = platform === "win32" ? join(appPath, "resources") : join(appPath, "Contents", "Resources");
+	const resources = installId
+		? join(appPath, "versions", installId, "app", "host", "resources")
+		: platform === "win32"
+			? join(appPath, "resources")
+			: join(appPath, "Contents", "Resources");
 	const runtime = join(resources, "runtime");
 	await mkdir(join(runtime, "bin"), { recursive: true });
 	await mkdir(join(runtime, "dist"));
@@ -38,6 +42,22 @@ async function fixture(protocolVersion: number | undefined = 1) {
 }
 
 describe("actual desktop package launch identity", () => {
+	it.runIf(process.platform === "win32")(
+		"reports a stable root and refuses another generation's runtime",
+		async () => {
+			const installId = "a1823621-e01a-42ef-ba36-1200787d2c15";
+			const first = await fixture(1, installId);
+			const second = await fixture(1, "5390066c-facb-45c0-b5c8-f30fb36077e6");
+			const read = (runtime: string) =>
+				readDesktopLaunchAppIdentity(first.appAsar, runtime, "0.12.8", "arm64", readFile, "win32");
+			await expect(read(first.runtime)).resolves.toMatchObject({
+				appPath: first.appPath,
+				installId,
+				buildId: "build-current",
+			});
+			await expect(read(second.runtime)).rejects.toThrow("loaded generation");
+		},
+	);
 	it("binds the package path, architecture, build and native bytes", async () => {
 		const f = await fixture();
 		const first = await readDesktopLaunchAppIdentity(

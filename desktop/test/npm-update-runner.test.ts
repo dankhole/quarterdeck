@@ -21,8 +21,15 @@ import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
 import { resolveWindowsPowerShellPath } from "../../src/core/windows-system-paths.js";
+import { desktopFileSha256 } from "../../src/desktop-install/files.js";
 import type { DesktopInstallation } from "../../src/desktop-install/index.js";
 import { desktopGlobalPackageSlot } from "../../src/desktop-install/layout.js";
+import {
+	createWindowsSelection,
+	windowsPayloadPath,
+	windowsReceiptPath,
+	windowsSelectorSha256,
+} from "../../src/desktop-install/windows-selection.js";
 import {
 	NpmUpdatePreparationError,
 	type NpmUpdatePreparationServices,
@@ -59,6 +66,76 @@ beforeAll(async () => {
 		platform: "node",
 		target: "node22",
 		logLevel: "silent",
+		// Replace only the OS gate in this private test bundle. The worker must
+		// acquire it after Electron exits and recheck all real fixture files inside.
+		plugins: [
+			{
+				name: "synthetic-update-admission",
+				setup(plugin) {
+					plugin.onResolve({ filter: /\/windows-admission\.js$/ }, () => ({ path: "gate", namespace: "fixture" }));
+					plugin.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+						contents: `
+						import { existsSync, writeFileSync, readFileSync, unlinkSync } from "node:fs";
+						import { dirname, join } from "node:path";
+						export async function acquireWindowsDesktopMutation(launcher, lock) {
+							const root = dirname(lock);
+							if (lock !== join(root, 'admission.lock') || launcher !== join(dirname(root), 'Programs', 'Quarterdeck', 'Quarterdeck.exe')) throw new Error('Wrong admission target');
+							writeFileSync(join(root, 'probed'), 'true');
+							if (existsSync(join(root, 'busy'))) throw new Error('Admission occupied');
+							if (existsSync(join(root, 'start-transaction'))) writeFileSync(join(root, 'transaction.json'), '{}');
+							if (existsSync(join(root, 'switch'))) writeFileSync(join(root, 'managed-installation.json'), readFileSync(join(root, 'switch')));
+							return async () => {
+								writeFileSync(join(root, 'released'), 'true');
+								const selector = join(root, 'managed-installation.json');
+								if (existsSync(join(root, 'switch-at-release'))) writeFileSync(selector, readFileSync(join(root, 'next')));
+								if (existsSync(join(root, 'uninstall-at-release'))) unlinkSync(selector);
+							};
+						}
+					`,
+					}));
+				},
+			},
+		],
+	});
+	// Load the real npm lifecycle adapter from synthetic npm. Stub only the
+	// installer effects, including its second, independent selection check.
+	await build({
+		entryPoints: [fileURLToPath(new URL("../../src/npm-install.ts", import.meta.url))],
+		outfile: join(suite, "hook.mjs"),
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		target: "node22",
+		plugins: [
+			{
+				name: "synthetic-installation",
+				setup(plugin) {
+					plugin.onResolve({ filter: /\/desktop-install\/(index|legacy)\.js$/ }, () => ({
+						path: "installer",
+						namespace: "fixture",
+					}));
+					plugin.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+						contents: `
+						import { copyFileSync, existsSync, readFileSync } from "node:fs";
+						import { randomUUID } from "node:crypto";
+						export const inventoryLegacyDesktopInstallations = () => [], formatLegacyDesktopMigrationGuidance = () => [];
+						export function getDesktopInstallationStatus() { throw new Error('Unexpected status'); }
+						export function resolveDesktopInstallationOwner() { throw new Error('Unexpected owner lookup'); }
+						export function ensureDesktopInstallation({expectedWindowsSelection}) {
+							const { TEST_SELECTOR, TEST_NEXT, TEST_STATUS, TEST_MODE } = process.env;
+							const current = existsSync(TEST_SELECTOR) ? JSON.parse(readFileSync(TEST_SELECTOR)) : null;
+							if (!expectedWindowsSelection || JSON.stringify(current) !== JSON.stringify(expectedWindowsSelection))
+								throw new Error('Installer refused changed predecessor');
+							const { installation } = JSON.parse(readFileSync(TEST_STATUS));
+							if (TEST_MODE !== 'stale') copyFileSync(TEST_NEXT, TEST_SELECTOR);
+							if (TEST_MODE === 'wrong-activation') installation.installId = randomUUID();
+							return installation;
+						}
+					`,
+					}));
+				},
+			},
+		],
 	});
 });
 afterAll(async () => {
@@ -105,16 +182,23 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-async function fixture(mode = "success", overrides: NodeJS.ProcessEnv = {}) {
+async function fixture(mode = "success", overrides: NodeJS.ProcessEnv = {}, versioned = false) {
 	const root = await realpath(await mkdtemp(join(suite, "c'$-")));
 	fixtures.push(root);
 	const prefix = join(root, "Node's $(unused) `literal` prefix");
 	const packageRoot = desktopGlobalPackageSlot(prefix);
 	const windows = process.platform === "win32";
 	const appPath = windows ? join(root, "Programs", "Quarterdeck") : join(root, "Applications", "Quarterdeck.app");
-	const bundledBin = join(appPath, windows ? "host/resources/runtime/bin" : "Contents/Resources/runtime/bin");
+	const installId = randomUUID();
+	const physicalAppPath = versioned ? windowsPayloadPath(appPath, installId) : undefined;
+	const bundledBin = join(
+		physicalAppPath ?? appPath,
+		windows ? "host/resources/runtime/bin" : "Contents/Resources/runtime/bin",
+	);
 	const packageBin = join(packageRoot, "bin");
-	const receiptPath = join(root, "managed/managed-installation.json");
+	const metadata = join(root, "managed");
+	const selectorPath = join(metadata, "managed-installation.json");
+	const receiptPath = versioned ? windowsReceiptPath(metadata, installId) : selectorPath;
 	const npmRoot = join(prefix, windows ? "node_modules/npm" : "lib/node_modules/npm");
 	const npmPath = join(npmRoot, "bin", "npm-cli.js");
 	const bin = windows ? prefix : join(prefix, "bin");
@@ -128,11 +212,12 @@ async function fixture(mode = "success", overrides: NodeJS.ProcessEnv = {}) {
 	]);
 	const installation: DesktopInstallation = {
 		appPath,
+		physicalAppPath,
 		receiptPath,
 		version: "1.0.0",
 		arch: process.arch === "arm64" ? "arm64" : "x64",
 		source: "release",
-		installId: randomUUID(),
+		installId,
 		buildId: randomUUID(),
 		appAsarSha256: "a".repeat(64),
 		cleanupPending: false,
@@ -174,8 +259,12 @@ async function fixture(mode = "success", overrides: NodeJS.ProcessEnv = {}) {
 			sourceSha: "b".repeat(40),
 		},
 	};
+	const newId = randomUUID();
 	const updated = {
 		...installation,
+		installId: newId,
+		physicalAppPath: versioned ? windowsPayloadPath(appPath, newId) : undefined,
+		receiptPath: versioned ? windowsReceiptPath(metadata, newId) : selectorPath,
 		version: "1.1.0",
 		owner: {
 			...installation.owner,
@@ -191,21 +280,61 @@ async function fixture(mode = "success", overrides: NodeJS.ProcessEnv = {}) {
 		writeFile(join(packageRoot, "dist/build-manifest.json"), JSON.stringify(installation.owner.identity)),
 		writeFile(
 			join(packageRoot, "dist/cli.js"),
-			'import {readFileSync} from "node:fs"; if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["desktop","status","--json"])) process.exit(8); await new Promise(resolve => setTimeout(resolve, Number(process.env.TEST_STATUS_DELAY_MS ?? 0))); console.log(readFileSync(process.env.TEST_STATUS, "utf8"));',
+			`import {readFileSync,renameSync,symlinkSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(['desktop','status','--json'])) process.exit(8);
+const status = readFileSync(process.env.TEST_STATUS, 'utf8');
+const {packageRoot,identity} = JSON.parse(status).installation.owner;
+await new Promise(resolve => setTimeout(resolve, Number(process.env.TEST_STATUS_DELAY_MS ?? 0)));
+if (process.env.TEST_MODE === 'changed-package') writeFileSync(join(packageRoot,'package.json'), JSON.stringify({name:'quarterdeck',version:'1.2.0'}));
+if (process.env.TEST_MODE === 'changed-build') writeFileSync(join(packageRoot,'dist/build-manifest.json'), JSON.stringify({...identity,sourceDirty:true}));
+if (process.env.TEST_MODE === 'changed-slot') {
+	renameSync(packageRoot, packageRoot + '-other');
+	symlinkSync(packageRoot + '-other', packageRoot, 'junction');
+}
+console.log(status);`,
 		),
 		writeFile(join(npmRoot, "package.json"), JSON.stringify({ name: "npm", version: "11.19.1", type: "module" })),
 		writeFile(join(root, "status.json"), JSON.stringify({ state: "ready", pending: false, installation: updated })),
 	]);
+	if (windows && !versioned) await writeFile(join(appPath, "Quarterdeck.exe"), "legacy launcher");
+	if (physicalAppPath && updated.physicalAppPath) {
+		for (const file of ["Quarterdeck.exe", "Quarterdeck-watch.exe"])
+			await writeFile(join(appPath, file), "Quarterdeck-Windows-Selector-v3");
+		await writeFile(join(physicalAppPath, "host", "Quarterdeck.exe"), "first");
+		await mkdir(join(updated.physicalAppPath, "host"), { recursive: true });
+		await writeFile(join(updated.physicalAppPath, "host", "Quarterdeck.exe"), "second");
+		await mkdir(dirname(updated.receiptPath), { recursive: true });
+		await writeFile(
+			updated.receiptPath,
+			JSON.stringify({ ...receipt, version: updated.version, installId: newId, owner: updated.owner }),
+		);
+		for (const [id, target] of [
+			[installId, selectorPath],
+			[newId, join(metadata, "next")],
+		] as const) {
+			const selection = await createWindowsSelection(metadata, appPath, id);
+			if (id === installId) installation.windowsSelectorSha256 = windowsSelectorSha256(selection);
+			await writeFile(target, `${JSON.stringify(selection, null, "\t")}\n`);
+		}
+	}
+	if (versioned) await copyFile(join(suite, "hook.mjs"), join(dirname(npmPath), "hook.mjs"));
 	await writeFile(
 		npmPath,
 		`#!/usr/bin/env node
 import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+${versioned ? "import {installNpmDesktopPair} from './hook.mjs';" : ""}
 if (process.argv[2] === '--version') { console.log('11.19.1'); process.exit(0); }
-writeFileSync(process.env.TEST_TRACE, JSON.stringify({args:process.argv.slice(2),PATH:process.env.PATH,installMode:process.env.QUARTERDECK_INSTALL_MODE,ignoreScripts:process.env.npm_config_ignore_scripts,lockFd:process.env.QUARTERDECK_INSTALLATION_LOCK_FD,nodeOptions:process.env.NODE_OPTIONS,secret:process.env.TEST_SECRET}));
+writeFileSync(process.env.TEST_TRACE, JSON.stringify({args:process.argv.slice(2),PATH:process.env.PATH,installMode:process.env.QUARTERDECK_INSTALL_MODE,expected:process.env.QUARTERDECK_EXPECTED_WINDOWS_SELECTION,ignoreScripts:process.env.npm_config_ignore_scripts,lockFd:process.env.QUARTERDECK_INSTALLATION_LOCK_FD,nodeOptions:process.env.NODE_OPTIONS,secret:process.env.TEST_SECRET}));
 console.log('synthetic npm lifecycle output');
 if (process.env.TEST_MODE === 'failure') process.exit(17);
 const result=JSON.parse(readFileSync(process.env.TEST_STATUS,'utf8'));
-if (process.env.TEST_MODE === 'mismatch' || process.env.npm_config_ignore_scripts === 'true') result.installation.version='1.0.0';
+const {packageRoot,identity}=result.installation.owner;
+writeFileSync(join(packageRoot,'package.json'),JSON.stringify({name:'quarterdeck',version:identity.version,type:'module'}));
+writeFileSync(join(packageRoot,'dist/build-manifest.json'),JSON.stringify(identity));
+if (process.env.TEST_SELECTOR && process.env.npm_config_ignore_scripts !== 'true') await installNpmDesktopPair(result.installation.version, result.installation.owner);
+if (process.env.TEST_MODE === 'mismatch' || (!process.env.TEST_SELECTOR && process.env.npm_config_ignore_scripts === 'true')) result.installation.version='1.0.0';
 if (process.env.TEST_MODE === 'owner') result.installation.owner.prefix+='/other';
 if (process.env.TEST_MODE === 'pending') result.pending=true;
 if (process.env.TEST_MODE === 'local') result.installation.source='local';
@@ -225,6 +354,7 @@ writeFileSync(process.env.TEST_STATUS,JSON.stringify(result));
 		HOME: root,
 		USERPROFILE: root,
 		PATH: [bin, bundledBin, packageBin, dirname(node), ...(windows ? [] : ["/usr/bin", "/bin"])].join(delimiter),
+		...(versioned ? { TEST_SELECTOR: selectorPath, TEST_NEXT: join(metadata, "next") } : {}),
 		TEST_TRACE: join(root, "trace.json"),
 		TEST_STATUS: join(root, "status.json"),
 		TEST_MODE: mode,
@@ -232,6 +362,7 @@ writeFileSync(process.env.TEST_STATUS,JSON.stringify(result));
 		QUARTERDECK_INSTALLATION_LOCK_FD: "99",
 		QUARTERDECK_INSTALLATION_LOCK_PATH: "/synthetic/lock",
 		QUARTERDECK_INSTALL_MODE: "browser",
+		quarterdeck_expected_windows_selection: "inherited injection",
 		NODE_OPTIONS: "--require /synthetic/injection.js",
 		...overrides,
 	};
@@ -293,6 +424,8 @@ writeFileSync(process.env.TEST_STATUS,JSON.stringify(result));
 	};
 	return {
 		root,
+		metadata,
+		selectorPath,
 		bundledBin,
 		packageBin,
 		npmPath,
@@ -326,6 +459,10 @@ async function rawWorker(f: Awaited<ReturnType<typeof fixture>>) {
 		npm: await identifyUpdateFile(f.npmPath),
 		installation: {
 			appPath: installation.appPath,
+			legacyLauncherSha256:
+				process.platform === "win32"
+					? await desktopFileSha256(join(installation.appPath, "Quarterdeck.exe"))
+					: undefined,
 			receiptPath: installation.receiptPath,
 			installId: installation.installId,
 			version: installation.version,
@@ -401,6 +538,7 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		const trace = JSON.parse(await readFile(f.tracePath, "utf8"));
 		expect(trace.args).toEqual(npmUpdateArguments(f.installation.owner.prefix, "1.1.0"));
 		expect(trace.installMode).toBe("desktop");
+		expect(trace.expected).toBeUndefined();
 		const paths = trace.PATH.split(delimiter);
 		expect(paths[0]).toBe(dirname(await realpath(process.execPath)));
 		expect(paths).not.toContain(await realpath(f.bundledBin));
@@ -502,6 +640,137 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		},
 	);
 
+	it.runIf(process.platform === "win32")(
+		"refuses same-ID selector drift since desktop launch before preparing an update",
+		async () => {
+			const f = await fixture("success", {}, true);
+			const selected = JSON.parse(await readFile(f.selectorPath, "utf8"));
+			await writeFile(
+				f.selectorPath,
+				`${JSON.stringify({ ...selected, receiptSha256: "e".repeat(64) }, null, "\t")}\n`,
+			);
+			await expect(f.prepare()).rejects.toThrow(/changed since launch/u);
+			expect(await exists(f.tracePath)).toBe(false);
+		},
+	);
+
+	it.runIf(process.platform === "win32")(
+		"waits for Electron and native admission, not a versioned launcher or watcher",
+		async () => {
+			const f = await fixture("success", {}, true);
+			const retired = join(windowsPayloadPath(f.installation.appPath, randomUUID()), "host/resources/runtime/bin");
+			const alias = join(f.root, "old-bin");
+			await mkdir(retired, { recursive: true });
+			await symlink(retired, alias, "junction");
+			f.environment.PATH = [alias, retired, f.environment.PATH].join(delimiter);
+			const original = JSON.parse(await readFile(f.selectorPath, "utf8"));
+			const handoff = await f.prepare({ windowsLauncherPid: process.pid });
+			await handoff.launch();
+			await handoff.authorize();
+			handoff.commit();
+			expect(await exists(join(f.metadata, "probed"))).toBe(false);
+			await stop(f.parent);
+			expect(await f.finished()).toMatchObject({ code: 0, output: expect.stringContaining("were verified") });
+			expect(await exists(join(f.metadata, "released"))).toBe(true);
+			const trace = JSON.parse(await readFile(f.tracePath, "utf8"));
+			expect(trace.expected).toBe(JSON.stringify(original));
+			expect(trace.PATH).not.toContain(f.installation.appPath);
+			expect(trace.PATH).not.toContain(alias);
+		},
+	);
+
+	it.runIf(process.platform === "win32").each([
+		["busy", "Admission occupied"],
+		["start-transaction", "transaction is pending"],
+		["switch", "selected Windows installation changed"],
+	])("refuses %s at the selector gate without running npm", async (marker, expected) => {
+		const f = await fixture("success", {}, true);
+		const handoff = await f.prepare();
+		await handoff.launch();
+		await handoff.authorize();
+		handoff.commit();
+		await copyFile(join(f.metadata, "next"), join(f.metadata, marker));
+		await stop(f.parent);
+		expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining(expected) });
+		expect(await exists(join(f.metadata, "probed"))).toBe(true);
+		expect(await exists(join(f.metadata, "released"))).toBe(marker !== "busy");
+		expect(await exists(f.tracePath)).toBe(false);
+	});
+
+	it.runIf(process.platform === "win32").each(["switch-at-release", "uninstall-at-release"])(
+		"keeps the authenticated predecessor through npm after %s",
+		async (marker) => {
+			const f = await fixture("success", {}, true);
+			const original = JSON.parse(await readFile(f.selectorPath, "utf8"));
+			const handoff = await f.prepare();
+			await handoff.launch();
+			await handoff.authorize();
+			handoff.commit();
+			await writeFile(join(f.metadata, marker), "true");
+			await stop(f.parent);
+			expect(await f.finished()).toMatchObject({
+				code: 1,
+				output: expect.stringContaining("Installer refused changed predecessor"),
+			});
+			expect(JSON.parse(await readFile(f.tracePath, "utf8")).expected).toBe(JSON.stringify(original));
+			if (marker === "uninstall-at-release") expect(await exists(f.selectorPath)).toBe(false);
+			else expect(await readFile(f.selectorPath)).toEqual(await readFile(join(f.metadata, "next")));
+		},
+	);
+
+	it.runIf(process.platform === "win32")(
+		"rejects skipped hooks even when another installer selected the target version",
+		async () => {
+			const f = await fixture("success", { npm_config_ignore_scripts: "true" }, true);
+			const handoff = await f.prepare();
+			await handoff.launch();
+			await handoff.authorize();
+			handoff.commit();
+			await writeFile(join(f.metadata, "switch-at-release"), "true");
+			await stop(f.parent);
+			expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("did not confirm") });
+			expect(await readFile(f.selectorPath)).toEqual(await readFile(join(f.metadata, "next")));
+		},
+	);
+
+	it.runIf(process.platform === "win32").each(["stale", "wrong-activation"])(
+		"requires the hook's exact generation to be selected after ready npm status (%s)",
+		async (mode) => {
+			const f = await fixture(mode, {}, true);
+			const handoff = await f.prepare();
+			await handoff.launch();
+			await handoff.authorize();
+			handoff.commit();
+			await stop(f.parent);
+			expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("not selected") });
+			expect(await exists(f.tracePath)).toBe(true);
+		},
+	);
+
+	it.runIf(process.platform === "win32")(
+		"refuses a handoff under a retired generation before creating private files",
+		async () => {
+			const f = await fixture("success", {}, true);
+			const retired = windowsPayloadPath(f.installation.appPath, randomUUID());
+			await mkdir(retired, { recursive: true });
+			await expect(f.prepare({ temporaryRoot: retired })).rejects.toThrow("inside the installation");
+			expect(await readdir(retired)).toEqual([]);
+		},
+	);
+
+	it.runIf(process.platform === "win32")("does not run an altered legacy launcher for admission", async () => {
+		const f = await fixture();
+		const handoff = await f.prepare();
+		await handoff.launch();
+		await handoff.authorize();
+		handoff.commit();
+		await writeFile(join(f.installation.appPath, "Quarterdeck.exe"), "changed");
+		await stop(f.parent);
+		expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("dispatcher changed") });
+		expect(await exists(join(f.metadata, "probed"))).toBe(false);
+		expect(await exists(f.tracePath)).toBe(false);
+	});
+
 	it("cannot install after an authorization ACK is lost before commit", async () => {
 		const f = await fixture();
 		const worker = await rawWorker(f);
@@ -544,6 +813,23 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 			await expect(readdir(f.directory())).rejects.toMatchObject({ code: "ENOENT" });
 		},
 	);
+
+	it.each([
+		["changed-slot", "package slot changed"],
+		["changed-package", "package identity changed"],
+		["changed-build", "package identity changed"],
+	])("rejects a stale ready status after npm changed again (%s)", async (mode, expected) => {
+		const f = await fixture(mode, {}, process.platform === "win32");
+		const handoff = await f.prepare();
+		await handoff.launch();
+		await handoff.authorize();
+		handoff.commit();
+		await stop(f.parent);
+		const result = await f.finished();
+		expect(result.output).toContain(expected);
+		expect(result.output).not.toContain("were verified");
+		expect(result.code).toBe(1);
+	});
 
 	it("preserves ignore-scripts policy and rejects npm exit zero with an old pair", async () => {
 		const f = await fixture("success", { npm_config_ignore_scripts: "true" });

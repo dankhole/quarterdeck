@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "windows-installation-admission.h"
 #include "windows-launch-custody.h"
 
 /* SystemBootEnvironmentInformation's ABI is documented by the phnt project:
@@ -124,9 +125,12 @@ static int remove_marker(HANDLE file) {
     return SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
 }
 
+/* Use extended paths for both the wildcard and each result. A short lock (or
+ * even a short wildcard) can still have launch evidence beyond MAX_PATH. */
 QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
-    wchar_t pattern[32768], path[32768];
-    if (swprintf_s(pattern, 32768, L"%ls.launch-*", lock) < 0)
+    wchar_t extended[PATH_CAPACITY], pattern[PATH_CAPACITY], path[PATH_CAPACITY];
+    if (!quarterdeck_io_path(lock, extended) ||
+        _snwprintf_s(pattern, ARRAYSIZE(pattern), _TRUNCATE, L"%ls.launch-*", extended) < 0)
         return QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
     WIN32_FIND_DATAW entry;
     HANDLE search = FindFirstFileW(pattern, &entry);
@@ -137,10 +141,11 @@ QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
     QuarterdeckLaunchDrain result = QUARTERDECK_LAUNCHES_DRAINED;
     int unconfirmed = 0;
     unsigned count = 0;
-    const wchar_t *slash = wcsrchr(lock, L'\\');
+    const wchar_t *slash = wcsrchr(extended, L'\\');
     do {
         if (!slash || ++count > 128 ||
-            swprintf_s(path, 32768, L"%.*ls\\%ls", (int)(slash - lock), lock, entry.cFileName) < 0) {
+            _snwprintf_s(path, ARRAYSIZE(path), _TRUNCATE, L"%.*ls\\%ls",
+                (int)(slash - extended), extended, entry.cFileName) < 0) {
             result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
             break;
         }
@@ -223,13 +228,13 @@ void quarterdeck_report_launch_blockers(const wchar_t *lock) {
     DWORD pids[BLOCKER_PID_LIMIT];
     unsigned count = 0, scanned = 0, hints = 0;
     BOOL incomplete = TRUE;
-    wchar_t pattern[32768];
+    wchar_t extended[PATH_CAPACITY], pattern[PATH_CAPACITY];
     const wchar_t *slash = wcsrchr(lock, L'\\');
     size_t base = slash ? wcslen(slash + 1) : 0;
     size_t suffix = ARRAYSIZE(L".launch-") - 1;
     size_t prefix = base + suffix;
-    if (base && quarterdeck_safe_ancestors(lock, 1) &&
-        swprintf_s(pattern, ARRAYSIZE(pattern), L"%ls.launch-*", lock) >= 0) {
+    if (base && quarterdeck_checked_path(lock, 1, extended) &&
+        _snwprintf_s(pattern, ARRAYSIZE(pattern), _TRUNCATE, L"%ls.launch-*", extended) >= 0) {
         WIN32_FIND_DATAW entry;
         HANDLE search = FindFirstFileW(pattern, &entry);
         if (search != INVALID_HANDLE_VALUE) {
@@ -294,7 +299,7 @@ int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_v
     if (WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, 0) != WAIT_TIMEOUT ||
         !QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), NULL) ||
         accounting.ActiveProcesses != 0 || !read_marker(marker, &staged)) return 73;
-#ifdef QUARTERDECK_ADMISSION_TEST
+#if defined(QUARTERDECK_ADMISSION_TEST) || defined(QUARTERDECK_ADMISSION_LAB_PROFILE)
     wchar_t fault[16];
     DWORD length = GetEnvironmentVariableW(L"QUARTERDECK_TEST_WATCHER", fault, ARRAYSIZE(fault));
     if (length && length < ARRAYSIZE(fault)) {
@@ -312,7 +317,7 @@ int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_v
     DWORD signal = WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, INFINITE);
     if (signal == WAIT_OBJECT_0) return 0; /* Primary proved drain and marked the file for deletion. */
     if (signal != WAIT_OBJECT_0 + 1) return 73;
-#ifdef QUARTERDECK_ADMISSION_TEST
+#if defined(QUARTERDECK_ADMISSION_TEST) || defined(QUARTERDECK_ADMISSION_LAB_PROFILE)
     if (length && length < ARRAYSIZE(fault) && !wcscmp(fault, L"abandon")) return 73;
 #endif
     /* The exact launcher can no longer assign processes. Job accounting may
@@ -324,16 +329,11 @@ int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_v
         remove_marker(marker) ? 0 : 73;
 }
 
-/* The packaged runtime contains a second copy of the launcher. Use its own
- * image name so closing all Quarterdeck.exe processes cannot also retire the
- * backup. Check it before handing it any capabilities, and deny writes and
- * deletion through process creation. No fallback to an unverified helper. */
+/* The backup uses a distinct stable image name so closing Quarterdeck.exe
+ * by name cannot also retire it. Verify identical bytes and deny writes and
+ * deletion through process creation. Never follow the selected payload. */
 static int same_image(HANDLE launcher, HANDLE watcher) {
     BYTE a[16384], b[16384];
-    BY_HANDLE_FILE_INFORMATION info;
-    if (!GetFileInformationByHandle(watcher, &info) || info.nNumberOfLinks != 1 ||
-        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-        GetFileType(watcher) != FILE_TYPE_DISK) return 0;
     for (;;) {
         DWORD left, right;
         if (!ReadFile(launcher, a, sizeof(a), &left, NULL) || !ReadFile(watcher, b, sizeof(b), &right, NULL) ||
@@ -347,11 +347,16 @@ static HANDLE open_watcher_image(wchar_t *path, DWORD capacity) {
     DWORD length = GetModuleFileNameW(NULL, launcher, ARRAYSIZE(launcher));
     if (!length || length >= ARRAYSIZE(launcher)) return INVALID_HANDLE_VALUE;
     const wchar_t *slash = wcsrchr(launcher, L'\\');
-    if (!slash || swprintf_s(path, capacity, L"%.*ls\\host\\resources\\runtime\\installation-admission.exe",
-        (int)(slash - launcher), launcher) < 0 || !quarterdeck_safe_ancestors(path, 0)) return INVALID_HANDLE_VALUE;
-    HANDLE self = CreateFileW(launcher, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+#ifdef QUARTERDECK_ADMISSION_TEST
+    const wchar_t *relative = L"host\\resources\\runtime\\installation-admission.exe";
+#else
+    const wchar_t *relative = L"Quarterdeck-watch.exe";
+#endif
+    if (!slash || swprintf_s(path, capacity, L"%.*ls\\%ls", (int)(slash - launcher), launcher, relative) < 0)
+        return INVALID_HANDLE_VALUE;
+    HANDLE self = quarterdeck_open_regular_file(launcher, 0);
     if (self == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
-    HANDLE image = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    HANDLE image = quarterdeck_open_regular_file(path, 0);
     if (image != INVALID_HANDLE_VALUE && !same_image(self, image)) {
         CloseHandle(image);
         image = INVALID_HANDLE_VALUE;
@@ -360,7 +365,7 @@ static HANDLE open_watcher_image(wchar_t *path, DWORD capacity) {
     return image;
 }
 
-static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained, HANDLE admission) {
+static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained, HANDLE generation) {
     wchar_t executable[32768], command[160];
 
     HANDLE self = GetCurrentProcess();
@@ -377,10 +382,10 @@ static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained, HANDLE ad
             DuplicateHandle(self, marker, self, &inherited[2], GENERIC_READ | DELETE | READ_CONTROL, TRUE, 0) &&
             DuplicateHandle(self, drained, self, &inherited[3], SYNCHRONIZE, TRUE, 0) &&
             DuplicateHandle(self, ready, self, &inherited[4], EVENT_MODIFY_STATE, TRUE, 0) &&
-            DuplicateHandle(self, admission, self, &inherited[5], SYNCHRONIZE, TRUE, 0) &&
+            DuplicateHandle(self, generation, self, &inherited[5], SYNCHRONIZE, TRUE, 0) &&
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherited, sizeof(inherited), NULL, NULL) &&
-            swprintf_s(command, ARRAYSIZE(command), L"installation-admission.exe --quarterdeck-watch-launch %llx %llx %llx %llx %llx",
+            swprintf_s(command, ARRAYSIZE(command), L"Quarterdeck-watch.exe --quarterdeck-watch-launch %llx %llx %llx %llx %llx",
                 (unsigned long long)(uintptr_t)inherited[0], (unsigned long long)(uintptr_t)inherited[1],
                 (unsigned long long)(uintptr_t)inherited[2], (unsigned long long)(uintptr_t)inherited[3],
                 (unsigned long long)(uintptr_t)inherited[4]) > 0) {
@@ -388,9 +393,8 @@ static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained, HANDLE ad
             startup.StartupInfo.cb = sizeof(startup);
             startup.lpAttributeList = attributes;
             PROCESS_INFORMATION process = {0};
-            /* Keep shared admission until Windows closes the watcher's handles,
-             * even if startup times out before the marker is published. The
-             * watcher never joins the app job or inherits console, stdio or IPC. */
+            /* The explicit allowlist includes generation protection even on a
+             * startup timeout, never the selector gate, console, stdio or IPC. */
             HANDLE image = open_watcher_image(executable, ARRAYSIZE(executable));
             BOOL started = image != INVALID_HANDLE_VALUE && CreateProcessW(executable, command, NULL, NULL, TRUE,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, NULL, NULL, &startup.StartupInfo, &process);
@@ -433,18 +437,19 @@ static void test_crash_at_publication(const wchar_t *phase) {
 }
 #endif
 
-int quarterdeck_begin_launch(const wchar_t *lock, HANDLE admission, QuarterdeckLaunchCustody *custody) {
+int quarterdeck_begin_launch(const wchar_t *lock, HANDLE generation, QuarterdeckLaunchCustody *custody) {
     LaunchMarker marker;
     GUID launch;
-    wchar_t identifier[40], path[32768], staging[32768], job_name[96];
+    wchar_t identifier[40], extended[PATH_CAPACITY], path[PATH_CAPACITY], staging[PATH_CAPACITY], job_name[96];
     memset(custody, 0, sizeof(*custody));
     memcpy(marker.prefix.magic, marker_magic, sizeof(marker_magic));
     if (!boot_identifier(&marker.prefix.boot)) return 0;
     set_witness(&marker, system_birth());
     if (!marker.birth || FAILED(CoCreateGuid(&launch)) ||
         !StringFromGUID2(&launch, identifier, ARRAYSIZE(identifier)) ||
-        swprintf_s(path, ARRAYSIZE(path), L"%ls.launch-%ls", lock, identifier) < 0 ||
-        swprintf_s(staging, ARRAYSIZE(staging), L"%ls.pending-launch-%ls", lock, identifier) < 0 ||
+        !quarterdeck_io_path(lock, extended) ||
+        _snwprintf_s(path, ARRAYSIZE(path), _TRUNCATE, L"%ls.launch-%ls", extended, identifier) < 0 ||
+        _snwprintf_s(staging, ARRAYSIZE(staging), _TRUNCATE, L"%ls.pending-launch-%ls", extended, identifier) < 0 ||
         swprintf_s(job_name, ARRAYSIZE(job_name), L"Local\\Quarterdeck-Launch-%ls", identifier) < 0) return 0;
     custody->job = CreateJobObjectW(NULL, job_name);
     if (!custody->job) return 0;
@@ -463,7 +468,7 @@ int quarterdeck_begin_launch(const wchar_t *lock, HANDLE admission, QuarterdeckL
 #ifdef QUARTERDECK_ADMISSION_TEST
         test_crash_at_publication(L"before");
 #endif
-        custody->watcher = start_watcher(custody->job, custody->marker, custody->drained, admission);
+        custody->watcher = start_watcher(custody->job, custody->marker, custody->drained, generation);
     }
     /* The watcher cannot remove the file while we publish it or prepare to
      * assign the bootstrap: fallback waits for our exact process to exit. */
@@ -485,7 +490,7 @@ int quarterdeck_begin_launch(const wchar_t *lock, HANDLE admission, QuarterdeckL
 
 int quarterdeck_end_launch(QuarterdeckLaunchCustody *custody) {
     /* The launcher is still in the job; every other member must have exited.
-     * Retire the backup before reporting success or releasing shared admission.
+     * Retire the backup before reporting success or releasing the generation.
      * A stuck watcher still holds the delete-pending marker until it exits. */
     int retired = wait_for_job(custody->job, 1) && remove_marker(custody->marker) &&
         SetEvent(custody->drained) && WaitForSingleObject(custody->watcher, 2000) == WAIT_OBJECT_0;

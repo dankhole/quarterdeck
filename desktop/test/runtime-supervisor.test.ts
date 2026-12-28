@@ -1,12 +1,18 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION } from "../../src/core/api/desktop-runtime-protocol.js";
+import {
+	desktopShutdownMessageSchema,
+	desktopStartupMessageSchema,
+	QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION,
+} from "../../src/core/api/desktop-runtime-protocol.js";
 import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../../src/core/api/runtime-protocol.js";
+import { WINDOWS_SHUTDOWN_LIMIT_MS } from "../../src/core/windows-process-timing.js";
 import { DesktopQuitCoordinator } from "../src/quit-coordinator.js";
 import {
 	RuntimeSupervisor,
@@ -43,13 +49,15 @@ function supervisor(
 	throwObserver = false,
 	installationAdmission?: RuntimeSupervisorOptions["installationAdmission"],
 	labConfigPath?: string,
-	{ threadpoolSize }: { threadpoolSize?: string } = {},
+	{ threadpoolSize, controlledChild }: { threadpoolSize?: string; controlledChild?: ChildProcess } = {},
 ): {
 	owner: RuntimeSupervisor;
 	evidence: RuntimeSupervisorEvidence[];
 	unexpected: Promise<void>;
+	exitNotices: string[];
 } {
 	const evidence: RuntimeSupervisorEvidence[] = [];
+	const exitNotices: string[] = [];
 	let notifyUnexpected: () => void = () => undefined;
 	const unexpected = new Promise<void>((resolve) => {
 		notifyUnexpected = resolve;
@@ -79,6 +87,8 @@ function supervisor(
 			DESKTOP_FIXTURE_MODE: mode,
 			DESKTOP_FIXTURE_BROWSER_PROTOCOL: String(QUARTERDECK_RUNTIME_PROTOCOL_VERSION),
 			DESKTOP_FIXTURE_RUNTIME_PROTOCOL: String(QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION),
+			QUARTERDECK_INSTALLATION_ID: "untrusted",
+			QUARTERDECK_INSTALLATION_SELECTOR_SHA256: "untrusted",
 			QUARTERDECK_INSTALLATION_LOCK_FD: "99",
 			QUARTERDECK_INSTALLATION_LOCK_PATH: "/untrusted/inherited.lock",
 			QUARTERDECK_DESKTOP_LAB_CONFIG: "/untrusted/lab.json",
@@ -86,10 +96,13 @@ function supervisor(
 		},
 		installationAdmission,
 		startupDeadlineMs,
-		shutdownDeadlineMs: mode === "shutdown-timeout" ? shortDeadlineMs : 1000,
+		shutdownDeadlineMs: mode === "shutdown-timeout" ? shortDeadlineMs : undefined,
 		spawnChild: (executable, args, options) => {
+			if (controlledChild) return controlledChild;
 			expect(options.env?.QUARTERDECK_DESKTOP_LAB_CONFIG).toBe(labConfigPath);
 			expect(executable).toBe(nodePath);
+			expect(options.env?.QUARTERDECK_INSTALLATION_ID).toBe(installationAdmission?.installId);
+			expect(options.env?.QUARTERDECK_INSTALLATION_SELECTOR_SHA256).toBe(installationAdmission?.selectorSha256);
 			if (args[1] === "recover") {
 				expect(mode).toBe("maintenance");
 				expect(args).toEqual([cliPath, "recover", "--confirm-stopped"]);
@@ -130,10 +143,156 @@ function supervisor(
 			evidence.push(value);
 			if (throwObserver) throw new Error("Synthetic observer failure.");
 		},
-		onUnexpectedExit: notifyUnexpected,
+		onUnexpectedExit: () => {
+			exitNotices.push("unexpected");
+			notifyUnexpected();
+		},
+		onLateCleanExit: () => exitNotices.push("late-clean"),
 	});
-	return { owner, evidence, unexpected };
+	return { owner, evidence, unexpected, exitNotices };
 }
+
+// Force the ordering that real child processes can produce but cannot guarantee:
+// process exit, delivery of buffered IPC, then close of the private channel.
+function controlledStartup() {
+	const send = vi.fn((_message: unknown) => true);
+	const child = Object.assign(new ChildProcess(), { pid: 123, connected: true, send });
+	const fixture = supervisor("normal", false, undefined, undefined, { controlledChild: child });
+	const startup = fixture.owner.start();
+	const { protocolVersion, startupId } = desktopStartupMessageSchema.parse(send.mock.calls[0]?.[0]);
+	const refusal = {
+		type: "quarterdeck:desktop-failed",
+		protocolVersion,
+		startupId,
+		code: "recovery_custody_unconfirmed",
+		message: "Synthetic refusal",
+	};
+	const ready = {
+		type: "quarterdeck:desktop-ready",
+		protocolVersion,
+		startupId,
+		runtimeOrigin: "http://127.0.0.1:12345",
+		runtimeGeneration: randomUUID(),
+		instanceId: "fixture",
+		diagnosticInstanceId: randomUUID(),
+		browserProtocolVersion: QUARTERDECK_RUNTIME_PROTOCOL_VERSION,
+		packageVersion: "0.12.8",
+		desktopBridgeVersion: 1,
+		desktopTransportVersion: 1,
+		ownership: "owned",
+	};
+	return { ...fixture, child, send, startup, refusal, ready };
+}
+
+describe("buffered private IPC during helper exit", () => {
+	it("retains an exited startup until its typed refusal arrives, even if Quit races the drain", async () => {
+		const { owner, child, startup, refusal, send } = controlledStartup();
+		const rejected = expect(startup).rejects.toMatchObject({ code: refusal.code });
+		child.emit("exit", 1, null);
+		expect(owner.isRunning()).toBe(true);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		expect(owner.canForceQuit()).toBe(false);
+		await expect(owner.start()).rejects.toThrow("already running");
+		expect(await owner.recoverPriorSessions()).toBe("unavailable");
+		const quit = owner.stop();
+		expect(send).toHaveBeenCalledOnce();
+		child.emit("message", refusal);
+		child.emit("close", 1, null);
+		await rejected;
+		expect(await quit).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
+		expect(owner.exitCleanupState()).toBe("recovery_refused");
+		expect(owner.canForceQuit()).toBe(false);
+	});
+
+	it.each(["deadline", "ipc-error"])("preserves a refusal during cleanup after startup %s", async (cause) => {
+		const { owner, child, startup, refusal, send } = controlledStartup();
+		const rejected = expect(startup).rejects.toMatchObject({ code: refusal.code });
+		if (cause === "deadline") await vi.advanceTimersByTimeAsync(startupDeadlineMs);
+		else {
+			child.emit("error", new Error("Synthetic IPC failure"));
+			await Promise.resolve();
+		}
+		expect(send).toHaveBeenCalledTimes(2);
+		child.emit("exit", 1, null);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(owner.canForceQuit()).toBe(false);
+		child.emit("message", refusal);
+		child.emit("close", 1, null);
+		await rejected;
+		expect(owner.exitCleanupState()).toBe("recovery_refused");
+	});
+
+	it("retains a refusal that arrives after both UI waits expire without reopening admission", async () => {
+		const { owner, child, startup, refusal, send } = controlledStartup();
+		const rejected = expect(startup).rejects.toMatchObject({ code: "startup_failed" });
+		await vi.advanceTimersByTimeAsync(startupDeadlineMs);
+		await vi.advanceTimersToNextTimerAsync();
+		await rejected;
+		child.emit("exit", 1, null);
+		expect(owner.canForceQuit()).toBe(false);
+		const retry = owner.stop();
+		child.emit("message", refusal);
+		child.emit("close", 1, null);
+		expect(await retry).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(owner.exitCleanupState()).toBe("recovery_refused");
+		expect(owner.canForceQuit()).toBe(false);
+	});
+
+	it("requires a matching startup refusal before close", async () => {
+		const { owner, child, startup, refusal, evidence } = controlledStartup();
+		const rejected = expect(startup).rejects.toMatchObject({ code: "startup_failed" });
+		child.emit("exit", 0, null);
+		child.emit("message", { ...refusal, startupId: randomUUID() });
+		child.emit("close", 0, null);
+		child.emit("message", refusal);
+		await rejected;
+		expect(owner.exitCleanupState()).toBe("unconfirmed");
+		expect(owner.canForceQuit()).toBe(true);
+		expect(evidence.some(({ phase }) => phase === "ready")).toBe(false);
+	});
+
+	it("does not publish readiness buffered behind exit", async () => {
+		const { owner, child, startup, ready } = controlledStartup();
+		child.emit("exit", 0, null);
+		child.emit("message", ready);
+		child.emit("close", 0, null);
+		await expect(startup).rejects.toThrow();
+		expect(owner.hostEffectIdentity()).toBeNull();
+		expect(owner.exitCleanupState()).toBe("unconfirmed");
+	});
+
+	it.each([
+		[0, true, "clean"],
+		[0, false, "incomplete"],
+		[1, true, "incomplete"],
+	] as const)("classifies late shutdown after exit %i with receipt %s as %s", async (code, receipt, expected) => {
+		const { owner, child, startup, ready, send, exitNotices } = controlledStartup();
+		child.emit("message", ready);
+		await startup;
+		const first = owner.stop();
+		const request = desktopShutdownMessageSchema.parse(send.mock.calls[1]?.[0]);
+		await vi.advanceTimersToNextTimerAsync();
+		expect(await first).toMatchObject({ reasons: ["deadline"] });
+		child.emit("exit", code, null);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		expect(owner.canForceQuit()).toBe(false);
+		const retry = owner.stop();
+		if (receipt)
+			child.emit("message", {
+				...request,
+				type: "quarterdeck:desktop-shutdown-result",
+				outcome: { status: "clean", safeToExit: true, safeToReleaseOwnership: true },
+				persistenceSettled: true,
+			});
+		child.emit("close", code, null);
+		expect(await retry).toMatchObject({ status: expected });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(owner.exitCleanupState()).toBe(expected === "clean" ? "clean" : "unconfirmed");
+		expect(exitNotices).toEqual([]);
+	});
+});
 
 describe("private bundled runtime supervision", () => {
 	it("preserves an explicit Node thread-pool size", async () => {
@@ -151,7 +310,12 @@ describe("private bundled runtime supervision", () => {
 		const path = join(root, "admission.lock");
 		const file = await open(path, "wx", 0o600);
 		try {
-			const { owner } = supervisor("normal", false, { fd: file.fd, path });
+			const { owner } = supervisor("normal", false, {
+				fd: file.fd,
+				path,
+				installId: "a1823621-e01a-42ef-ba36-1200787d2c15",
+				selectorSha256: "a".repeat(64),
+			});
 			await owner.start();
 			await file.close();
 			expect(await owner.stop()).toMatchObject({ status: "clean" });
@@ -244,25 +408,85 @@ describe("private bundled runtime supervision", () => {
 		},
 	);
 
-	it("keeps the original stop after its deadline and accepts its late receipt only with helper exit", async () => {
-		const { owner, unexpected } = supervisor("late-clean");
+	it("allows the Windows cleanup budget and exit time before expiring the default wait", async () => {
+		const { owner, exitNotices } = supervisor("late-clean");
+		await owner.start();
+		const child = children[0];
+		if (!child) throw new Error("Expected a spawned runtime helper");
+		const pending = once(child, "message");
+		const shutdown = owner.stop();
+		await pending;
+		await vi.advanceTimersByTimeAsync(process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS + 1 : 14_999);
+		expect(owner.stop()).toBe(shutdown);
+		child.send({ type: "fixture:release-shutdown" });
+		expect(await shutdown).toMatchObject({ status: "clean" });
+		expect(exitNotices).toEqual([]);
+	});
+
+	it("retires a late clean exit without reporting a crash or authorizing force during IPC drain", async () => {
+		const { owner, exitNotices } = supervisor("late-clean");
 		await owner.start();
 		const child = children[0];
 		if (!child) throw new Error("Expected a spawned runtime helper");
 		const pending = once(child, "message");
 		const shutdown = owner.stop();
 		expect((await pending)[0]).toEqual({ type: "fixture:pending", shutdownAttempts: 1 });
-		await vi.advanceTimersByTimeAsync(1000);
+		await vi.advanceTimersToNextTimerAsync();
 		expect(await shutdown).toMatchObject({ status: "incomplete", reasons: ["deadline"] });
-		expect(owner.stop()).toBe(shutdown);
 		expect(owner.exitCleanupState()).toBe("stopping");
 		expect(owner.canForceQuit()).toBe(false);
 		const closed = once(child, "close");
+		const atExit = vi.fn(() => [owner.exitCleanupState(), owner.canForceQuit(), owner.isRunning()]);
+		child.once("exit", atExit);
 		child.send({ type: "fixture:release-shutdown" });
-		await Promise.all([unexpected, closed]);
+		await closed;
+		// If the receipt trailed exit, close itself settles the request.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(atExit).toHaveReturnedWith(["stopping", false, true]);
+		expect(exitNotices).toEqual(["late-clean"]);
 		expect(owner.exitCleanupState()).toBe("clean");
 		expect(await owner.stop()).toMatchObject({ status: "clean" });
 		expect(owner.canForceQuit()).toBe(false);
+	});
+
+	it("keeps a late zero exit without a matching receipt unconfirmed after IPC drains", async () => {
+		const { owner, exitNotices, unexpected } = supervisor("no-ack");
+		await owner.start();
+		const shutdown = owner.stop();
+		// Expire synchronously before the child exit can be delivered.
+		vi.advanceTimersToNextTimer();
+		expect(await shutdown).toMatchObject({ reasons: ["deadline"] });
+		expect(owner.canForceQuit()).toBe(false);
+		await unexpected;
+		expect(exitNotices).toEqual(["unexpected"]);
+		expect(owner.exitCleanupState()).toBe("unconfirmed");
+		expect(await owner.stop()).toMatchObject({ reasons: ["processes_unconfirmed"] });
+	});
+
+	it("renews only the bounded wait across Quit retries and consumes the original authenticated receipt", async () => {
+		const { owner, evidence, exitNotices } = supervisor("late-clean");
+		await owner.start();
+		const child = children[0];
+		if (!child) throw new Error("Expected a spawned runtime helper");
+		const send = vi.spyOn(child, "send");
+		const pending = once(child, "message");
+		const first = owner.stop();
+		expect((await pending)[0]).toEqual({ type: "fixture:pending", shutdownAttempts: 1 });
+		await vi.advanceTimersToNextTimerAsync();
+		expect(await first).toMatchObject({ reasons: ["deadline"] });
+		const retry = owner.stop();
+		expect(retry).not.toBe(first);
+		expect(owner.stop()).toBe(retry);
+		await vi.advanceTimersToNextTimerAsync();
+		expect(await retry).toMatchObject({ reasons: ["deadline"] });
+		const finalWait = owner.stop();
+		expect(owner.canForceQuit()).toBe(false);
+		expect(send).toHaveBeenCalledOnce();
+		child.send({ type: "fixture:release-shutdown" });
+		expect(await finalWait).toMatchObject({ status: "clean" });
+		expect(owner.exitCleanupState()).toBe("clean");
+		expect(exitNotices).toEqual([]);
+		expect(evidence.map(({ phase }) => phase)).toEqual(["starting", "ready", "stopping", "stopped"]);
 	});
 
 	it("never publishes delayed readiness after a startup Quit receives an incomplete result", async () => {

@@ -281,6 +281,38 @@ describe("reduceSessionTransition", () => {
 			expect(result.clearAttentionBuffer).toBe(true);
 		});
 
+		it.each([
+			{ sessionEvidence: "startup_replay", handoff: true, retain: true },
+			{ sessionEvidence: "startup_replay", handoff: false, retain: false },
+			{ sessionEvidence: "exited_replay", handoff: true, retain: false },
+		] as const)("retains only existing Pi StopFailure handoffs: %j", ({ sessionEvidence, handoff, retain }) => {
+			for (const waiting of [false, true]) {
+				const summary = createSummary({
+					agentId: "pi",
+					state: "awaiting_review",
+					reviewReason: waiting ? "attention" : "interrupted",
+					pid: null,
+					startupRecoveryRequired: handoff,
+					outstandingInteraction: waiting
+						? createTestTaskOutstandingInteraction({ provider: "pi", turnId: "turn-1" })
+						: null,
+				});
+				const event = createTestProviderHookEvent("to_review", {
+					source: "pi",
+					hookEventName: "StopFailure",
+					occurredAt: 100,
+					metadata: { sessionId: "session-1", turnId: "turn-1" },
+					sessionEvidence,
+				});
+				expect(reduceSessionTransition(summary, event).patch).toMatchObject({
+					reviewReason: "error",
+					outstandingInteraction: null,
+					pid: null,
+					startupRecoveryRequired: retain,
+				});
+			}
+		});
+
 		it("derives error from a real Claude StopFailure event", () => {
 			const summary = createSummary({ state: "running" });
 			const result = reduceSessionTransition(
@@ -896,7 +928,6 @@ describe("reduceSessionTransition", () => {
 			const result = reduceSessionTransition(summary, {
 				type: "startup_recovery.exhausted",
 				processStillRunning: true,
-				clearResumeSessionId: false,
 				warningMessage: "Recovery remains unconfirmed.",
 				fallbackReviewState: null,
 			});
@@ -914,7 +945,7 @@ describe("reduceSessionTransition", () => {
 			expect(result.clearAttentionBuffer).toBe(true);
 		});
 
-		it("moves a stopped launch to error review and can clear its failed target", () => {
+		it("moves a stopped launch to error review without discarding the exact target", () => {
 			const summary = createSummary({
 				state: "awaiting_review",
 				reviewReason: "error",
@@ -924,7 +955,6 @@ describe("reduceSessionTransition", () => {
 			const result = reduceSessionTransition(summary, {
 				type: "startup_recovery.exhausted",
 				processStillRunning: false,
-				clearResumeSessionId: true,
 				warningMessage: "Recovery failed.",
 				fallbackReviewState: null,
 			});
@@ -938,7 +968,6 @@ describe("reduceSessionTransition", () => {
 				nativeWorkEvidence: null,
 				stalledSince: null,
 				startupRecoveryRequired: false,
-				resumeSessionId: null,
 				warningMessage: "Recovery failed.",
 			});
 			expect(result.clearAttentionBuffer).toBe(true);
@@ -966,7 +995,6 @@ describe("reduceSessionTransition", () => {
 				{
 					type: "startup_recovery.exhausted",
 					processStillRunning: true,
-					clearResumeSessionId: false,
 					warningMessage: "Chat restoration failed.",
 					fallbackReviewState: {
 						reviewReason: "hook",

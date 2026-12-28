@@ -1724,7 +1724,6 @@ describe("TerminalSessionManager ordering invariants", () => {
 
 		const summary = manager.finalizeStartupRecoveryFailure("task-1", recoveryToken, {
 			processStillRunning: false,
-			clearResumeSessionId: true,
 			warningMessage: "Recovery failed.",
 			fallbackReviewState: null,
 		});
@@ -1733,7 +1732,8 @@ describe("TerminalSessionManager ordering invariants", () => {
 			state: "awaiting_review",
 			reviewReason: "error",
 			pid: null,
-			resumeSessionId: null,
+			resumeSessionId: "missing-session",
+			startupRecoveryRequired: false,
 			warningMessage: "Recovery failed.",
 		});
 	});

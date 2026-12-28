@@ -214,6 +214,9 @@ export class DesktopUpdateController {
 			});
 			if (
 				!sameDesktopOwner(current.owner, installation.owner) ||
+				current.appPath !== installation.appPath ||
+				current.physicalAppPath !== installation.physicalAppPath ||
+				current.receiptPath !== installation.receiptPath ||
 				current.installId !== installation.installId ||
 				current.buildId !== installation.buildId ||
 				current.appAsarSha256 !== installation.appAsarSha256 ||

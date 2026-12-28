@@ -43,6 +43,11 @@ export async function buildWindowsAdmission(output, { test = false, gui = false,
 		throw new Error("Install native Visual Studio C++ Build Tools to compile Windows admission.");
 	const toolchain = join(installation.stdout.trim(), "VC", "Auxiliary", "Build", "vcvarsall.bat");
 	await windowsDesktopIcon(join(directory, "quarterdeck.ico"));
+	// Opt CRT image probes into long paths without changing the selected host's executable identity.
+	await copyFile(
+		join(desktopRoot, "native/windows-installation-admission.manifest"),
+		join(directory, "admission.manifest"),
+	);
 	await writeFile(join(directory, "admission.rc"), '1 ICON "quarterdeck.ico"\r\n');
 	const argumentsForCompiler = [
 		"/nologo",
@@ -56,13 +61,16 @@ export async function buildWindowsAdmission(output, { test = false, gui = false,
 		...(test ? ["/DQUARTERDECK_ADMISSION_TEST"] : []),
 		...(labHeader ? [`/FI${labHeader}`] : []),
 		join(desktopRoot, "native", "windows-installation-admission.c"),
+		join(desktopRoot, "native", "windows-installation-selector.c"),
 		join(desktopRoot, "native", "windows-shortcut.cpp"),
 		join(desktopRoot, "native", "windows-explorer-shell.cpp"),
 		join(desktopRoot, "native", "windows-launch-custody.c"),
+		join(desktopRoot, "native", "windows-process-snapshot.c"),
 		`/Fe${resolve(output)}`,
 		`/Fo${directory}/`,
 		"shell32.lib",
 		"advapi32.lib",
+		"bcrypt.lib",
 		"ole32.lib",
 		"oleaut32.lib",
 		"uuid.lib",
@@ -81,7 +89,7 @@ export async function buildWindowsAdmission(output, { test = false, gui = false,
 	};
 	await writeFile(
 		batch,
-		`@echo off\r\ncall ${batchPath(toolchain)} ${process.arch === "arm64" ? "arm64" : "x64"} >nul\r\nif errorlevel 1 exit /b 1\r\nrc.exe /nologo /fo admission.res admission.rc\r\nif errorlevel 1 exit /b 1\r\ncl.exe @windows-admission.rsp${gui ? " /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup" : ""}\r\nexit /b %errorlevel%\r\n`,
+		`@echo off\r\ncall ${batchPath(toolchain)} ${process.arch === "arm64" ? "arm64" : "x64"} >nul\r\nif errorlevel 1 exit /b 1\r\nrc.exe /nologo /fo admission.res admission.rc\r\nif errorlevel 1 exit /b 1\r\ncl.exe /nologo /W4 /WX /O2 /utf-8 /LD ${batchPath(join(desktopRoot, "native/windows-admission-isolation.c"))} /link /OUT:admission-isolation.node\r\nif errorlevel 1 exit /b 1\r\ncl.exe @windows-admission.rsp /link /MANIFEST:EMBED /MANIFESTINPUT:admission.manifest${gui ? " /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup" : ""}\r\nexit /b %errorlevel%\r\n`,
 	);
 	const command = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
 	await new Promise((resolve, reject) => {
@@ -114,7 +122,8 @@ export async function installWindowsNativeAdmission(appPath, bootstrap) {
 	const entries = await readdir(appPath);
 	const hostDirectory = join(appPath, "host");
 	await mkdir(hostDirectory);
-	// Electron's WinRT setup recognizes a same-named launcher one directory up.
+	// Keep the verified package pair intact. The installer separately provisions
+	// the stable dispatcher and its byte-identical Quarterdeck-watch.exe.
 	for (const entry of entries) await rename(join(appPath, entry), join(hostDirectory, entry));
 	await copyFile(bootstrap, join(appPath, "Quarterdeck.exe"));
 	const resources = join(hostDirectory, "resources");
@@ -122,6 +131,7 @@ export async function installWindowsNativeAdmission(appPath, bootstrap) {
 	// Provider shims and shells invoke the real Node on PATH. The desktop
 	// bootstrap already holds admission for Electron and its runtime child.
 	await copyFile(bootstrap, join(runtime, "installation-admission.exe"));
+	await copyFile(join(dirname(bootstrap), "admission-isolation.node"), join(runtime, "admission-isolation.node"));
 	const bundle = JSON.parse(await readFile(join(runtime, "bundle-manifest.json"), "utf8"));
 	const metadata = JSON.parse(await readFile(join(desktopRoot, "package.json"), "utf8"));
 	await writeFile(

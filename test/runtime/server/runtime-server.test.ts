@@ -24,6 +24,7 @@ import * as ownedProcesses from "../../../src/server/owned-process-shutdown";
 import { ProjectTaskLifecycleService } from "../../../src/server/project-task-lifecycle-service";
 import { RuntimeClientAccess } from "../../../src/server/runtime-client-access";
 import { type CreateRuntimeServerDependencies, createRuntimeServer } from "../../../src/server/runtime-server";
+import { RuntimeStartupCleanupError } from "../../../src/server/runtime-startup-cleanup";
 import * as taskProgress from "../../../src/server/task-progress-preview";
 import * as state from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
@@ -532,18 +533,110 @@ describe("runtime server composition", () => {
 		expect(diagnosticsClose).not.toHaveBeenCalled();
 	});
 
+	it("hands unstarted cleanup to bootstrap, preserving structured roots and the coordinator's session callback", async () => {
+		const { httpClose } = stubRuntimeBoundaries();
+		const { deps } = createDependencies();
+		const register = vi.fn<NonNullable<CreateRuntimeServerDependencies["registerStartupCleanup"]>>();
+		deps.registerStartupCleanup = register;
+		const failed = new Error("Startup failed");
+		deps.diagnostics.markReady = async () => {
+			throw failed;
+		};
+		vi.spyOn(StructuredOwnerRegistry.prototype, "getOwnedProcessRootPids").mockReturnValue([303]);
+		await expect(createRuntimeServer(deps)).rejects.toBe(failed);
+		expect(register).toHaveBeenCalledOnce();
+		expect(ownedProcesses.stopRuntimeOwnedProcessTrees).not.toHaveBeenCalled();
+		expect(httpClose).not.toHaveBeenCalled();
+		const cleanup = register.mock.calls[0]?.[0];
+		if (!cleanup) throw new Error("Missing startup cleanup.");
+		const stopSessions = vi.fn();
+		await cleanup.prepare();
+		await cleanup.stopOwnedProcesses(stopSessions);
+		await cleanup.close();
+		expect(ownedProcesses.stopRuntimeOwnedProcessTrees).toHaveBeenCalledOnce();
+		expect(vi.mocked(ownedProcesses.stopRuntimeOwnedProcessTrees).mock.lastCall?.[0].getRootPids()).toEqual([303]);
+		expect(stopSessions).toHaveBeenCalledOnce();
+		expect(httpClose).toHaveBeenCalledOnce();
+	});
+
+	it("bounds standalone rollback and retains a late snapshot failure without touching caller persistence", async () => {
+		const { httpClose } = stubRuntimeBoundaries();
+		const { deps, persistenceClose } = createDependencies();
+		const snapshot = deferred();
+		const entered = deferred();
+		const failed = new Error("Startup failed");
+		const snapshotError = new Error("Snapshot failed");
+		deps.diagnostics.markReady = async () => {
+			vi.useFakeTimers();
+			throw failed;
+		};
+		vi.mocked(ownedProcesses.stopRuntimeOwnedProcessTrees).mockImplementationOnce(async () => {
+			entered.resolve();
+			await snapshot.promise;
+			throw snapshotError;
+		});
+		const startup = createRuntimeServer(deps).catch((error: unknown) => error);
+		await entered.promise;
+		await vi.advanceTimersByTimeAsync(60_000);
+		const failure = await startup;
+		if (!(failure instanceof RuntimeStartupCleanupError)) throw new Error("Expected a bounded startup failure.");
+		expect(failure.cause).toBe(failed);
+		expect(failure.shutdownOutcome).toMatchObject({ safeToReleaseOwnership: false, reasons: ["deadline"] });
+		expect(httpClose).not.toHaveBeenCalled();
+		snapshot.resolve();
+		await expect(failure.completion).resolves.toEqual({
+			reasons: ["processes_unconfirmed"],
+			failures: [snapshotError],
+		});
+		expect(httpClose).toHaveBeenCalledOnce();
+		expect(persistenceClose).not.toHaveBeenCalled();
+		expect(ownedProcesses.stopRuntimeOwnedProcessTrees).toHaveBeenCalledOnce();
+	});
+
 	it("preserves unsafe ownership-release evidence when startup transport cleanup fails", async () => {
 		const { httpClose, terminalClose } = stubRuntimeBoundaries();
+		const { deps } = createDependencies();
+		const startup = new Error("Startup failed");
+		const transport = new Error("Transport cleanup failed");
+		deps.diagnostics.markReady = vi.fn(async () => {
+			throw startup;
+		});
+		terminalClose.mockRejectedValueOnce(transport);
+		await expect(createRuntimeServer(deps)).rejects.toMatchObject({
+			name: "RuntimeStartupCleanupError",
+			cause: { errors: [startup, transport] },
+			shutdownOutcome: { status: "incomplete", safeToReleaseOwnership: false, reasons: ["server_close_failed"] },
+		});
+		expect(httpClose).toHaveBeenCalledOnce();
+	});
+
+	it("records non-throwing process uncertainty during partial startup rollback", async () => {
+		stubRuntimeBoundaries();
 		const { deps } = createDependencies();
 		deps.diagnostics.markReady = vi.fn(async () => {
 			throw new Error("Startup failed");
 		});
-		terminalClose.mockRejectedValueOnce(new Error("Transport cleanup failed"));
-		await expect(createRuntimeServer(deps)).rejects.toMatchObject({
-			name: "RuntimeStartupCleanupError",
-			shutdownOutcome: { status: "incomplete", safeToReleaseOwnership: false },
+		deps.diagnostics.recordEvent = vi.fn(() => null);
+		const report = {
+			reason: "snapshot_failed" as const,
+			targetCount: 0,
+			coverageUncertain: true,
+			blockerCount: 0,
+			blockers: [],
+		};
+		vi.mocked(ownedProcesses.stopRuntimeOwnedProcessTrees).mockImplementationOnce(async ({ onUnconfirmed }) => {
+			onUnconfirmed?.(report);
+			return { status: "unconfirmed" };
 		});
-		expect(httpClose).toHaveBeenCalledOnce();
+		await expect(createRuntimeServer(deps)).rejects.toMatchObject({
+			shutdownOutcome: { reasons: ["processes_unconfirmed"] },
+		});
+		expect(deps.diagnostics.recordEvent).toHaveBeenCalledWith(
+			"runtime.shutdown_processes_unconfirmed",
+			report,
+			{},
+			{ level: "warn", essential: true },
+		);
 	});
 
 	it("drains local transports without competing owner signals after the startup process snapshot rejects", async () => {

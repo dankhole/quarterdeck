@@ -154,6 +154,28 @@ describe("TerminalSessionManager project launch admission", () => {
 		await expect(relocation).resolves.toMatchObject({ pid: 101 });
 	});
 
+	it("rechecks the startup token after adapter preparation before spawning a stopped task", async () => {
+		const manager = createManager();
+		const prepared = createDeferred<void>();
+		prepareAgentLaunchMock.mockImplementationOnce(async () => {
+			await prepared.promise;
+			return { binary: "claude", args: [], env: {} };
+		});
+		manager.beginStartupRecovery("task-1", "token");
+		const launch = manager.startTaskSession({
+			...startRequest,
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "exact-session",
+			startupRecoveryToken: "token",
+		});
+		await vi.waitFor(() => expect(prepareAgentLaunchMock).toHaveBeenCalledOnce());
+		manager.stopTaskSession("task-1");
+		prepared.resolve();
+		await expect(launch).rejects.toBeInstanceOf(TaskSessionStartCancelledError);
+		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
+	});
+
 	it("reports recovery ownership as a pending launch until it is completed", () => {
 		const manager = createManager();
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);

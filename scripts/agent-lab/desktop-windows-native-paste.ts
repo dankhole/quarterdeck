@@ -1,11 +1,11 @@
 import { copyFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { desktopResourcesPath } from "../../src/desktop-install/layout";
 import { DesktopLabDriver } from "./desktop-driver";
 import { prepareDesktopLabFixture } from "./desktop-fixture";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
 import { shellTerminalRegion } from "./desktop-terminal-locators";
+import { desktopLabResourcesPath } from "./desktop-types";
 import { assertWindowsDesktopInUse, finishWindowsDesktopLifecycle } from "./desktop-windows-fixture";
 
 export async function runWindowsNativePaste(appPath: string, desktop: string): Promise<string> {
@@ -34,7 +34,7 @@ export async function runWindowsNativePaste(appPath: string, desktop: string): P
 	try {
 		process.stdout.write(`Desktop evidence: ${manifestPath}\n`);
 		await copyFile(
-			join(desktopResourcesPath(manifest.appPath, "win32"), "runtime/bundle-manifest.json"),
+			join(desktopLabResourcesPath(manifest), "runtime/bundle-manifest.json"),
 			join(manifest.artifactDir, "native-paste-bundle-manifest.json"),
 		);
 		await copyFile(

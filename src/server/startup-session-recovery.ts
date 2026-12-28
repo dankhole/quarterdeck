@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createTaggedLogger, type RuntimeTaskSessionStartRequest } from "../core";
 import type { SessionResumeSemanticState, StartupRecoveryReviewState, TerminalSessionManager } from "../terminal";
 import type { TaskSessionLaunchReadinessOutcome } from "../terminal/session-launch-readiness";
+import { isTaskSessionStartCancelledError } from "../terminal/session-manager-types";
 import type {
 	PreparedTaskSessionStart,
 	TaskSessionProjectScope,
@@ -36,6 +37,7 @@ export type StartupRecoveryTerminalManager = Pick<
 	| "isStartupRecoveryCurrent"
 	| "isTaskSessionLaunchActive"
 	| "completeStartupRecovery"
+	| "releaseStartupRecovery"
 	| "finalizeStartupRecoveryFailure"
 	| "waitForTaskSessionLaunch"
 	| "stopTaskSessionForStartupRecovery"
@@ -44,6 +46,7 @@ export type StartupRecoveryTerminalManager = Pick<
 
 export interface StartupSessionRecoveryCandidate {
 	scope: TaskSessionProjectScope;
+	taskCreatedAt: number;
 	request: RuntimeTaskSessionStartRequest;
 	manager: TerminalSessionManager;
 	originalResumeSessionId: string | null;
@@ -52,7 +55,7 @@ export interface StartupSessionRecoveryCandidate {
 	semanticStateUncertain: boolean;
 	/** Semantic state to restore if chat recovery fails without invalidating completed work. */
 	fallbackReviewState: StartupRecoveryReviewState | null;
-	/** Present only when a legacy record no longer contains enough information to classify prior task meaning. */
+	/** Keep a legacy uncertainty warning or the explanation of an existing failed turn. */
 	semanticStateWarning?: string;
 }
 
@@ -132,22 +135,6 @@ function recoveryWarning(reason: StartupRecoveryFailureReason, detail?: string):
 	}
 }
 
-function shouldClearFailedResumeSessionId(
-	candidate: StartupSessionRecoveryCandidate,
-	lastExitCode: number | null | undefined,
-): boolean {
-	if (
-		!candidate.originalResumeSessionId ||
-		lastExitCode === null ||
-		lastExitCode === undefined ||
-		lastExitCode === 0
-	) {
-		return false;
-	}
-	const agentId = candidate.manager.store.getSummary(candidate.request.taskId)?.agentId;
-	return agentId === "codex" || agentId === "claude" || agentId === "pi";
-}
-
 /**
  * Coordinates automatic startup recovery across every project. Actual process
  * launches are serialized globally while task readiness waits proceed
@@ -171,7 +158,12 @@ export class StartupSessionRecoveryCoordinator {
 	private launchQueueTail: Promise<void> = Promise.resolve();
 	private readonly attemptedTasksByManager = new WeakMap<TerminalSessionManager, Set<string>>();
 	private lastLaunchAt = 0;
-	private closed = false;
+	private readonly shutdown = new AbortController();
+	private readonly producers = new Set<Promise<unknown>>();
+
+	private get closed(): boolean {
+		return this.shutdown.signal.aborted;
+	}
 
 	constructor(options: StartupSessionRecoveryCoordinatorOptions) {
 		this.waitForPrerequisite = options.waitForPrerequisite ?? (async () => {});
@@ -188,7 +180,21 @@ export class StartupSessionRecoveryCoordinator {
 	}
 
 	close(): void {
-		this.closed = true;
+		this.shutdown.abort();
+	}
+
+	/** After close, drain admitted preparation and native handoff, never hook readiness or retry timers. */
+	async waitForLaunches(): Promise<void> {
+		await Promise.allSettled(this.producers);
+	}
+
+	private async trackProducer<T>(operation: Promise<T>): Promise<T> {
+		this.producers.add(operation);
+		try {
+			return await operation;
+		} finally {
+			this.producers.delete(operation);
+		}
 	}
 
 	enqueue(candidate: StartupSessionRecoveryCandidate): Promise<StartupSessionRecoveryResult> {
@@ -239,7 +245,7 @@ export class StartupSessionRecoveryCoordinator {
 			}
 			this.lastLaunchAt = this.now();
 			onLaunchStart();
-			return await this.launch(prepared);
+			return await this.trackProducer(this.launch(prepared));
 		} finally {
 			releaseSlot?.();
 		}
@@ -267,22 +273,16 @@ export class StartupSessionRecoveryCoordinator {
 		token: string,
 		reason: StartupRecoveryFailureReason,
 		lastSessionInstanceId: string | null,
-		lastExitCode: number | null | undefined,
 		detail?: string,
 	): void {
 		const taskId = candidate.request.taskId;
 		const processStillRunning = lastSessionInstanceId
 			? candidate.manager.isTaskSessionLaunchActive(taskId, lastSessionInstanceId, token)
 			: false;
-		const clearResumeSessionId = shouldClearFailedResumeSessionId(candidate, lastExitCode);
-		const baseWarning = recoveryWarning(reason, detail);
-		const warningMessage = clearResumeSessionId
-			? `${baseWarning} The stored conversation id failed during bounded recovery, so Restart will use the agent's best-effort resume path.`
-			: baseWarning;
+		// Even a nonzero exit cannot prove the stored conversation was invalid.
 		candidate.manager.finalizeStartupRecoveryFailure(taskId, token, {
 			processStillRunning,
-			clearResumeSessionId,
-			warningMessage,
+			warningMessage: recoveryWarning(reason, detail),
 			fallbackReviewState: candidate.fallbackReviewState,
 		});
 	}
@@ -294,7 +294,6 @@ export class StartupSessionRecoveryCoordinator {
 		const taskId = candidate.request.taskId;
 		let attempts = 0;
 		let lastSessionInstanceId: string | null = null;
-		let lastExitCode: number | null | undefined;
 		let finalReason: StartupRecoveryFailureReason = "launch_failed";
 		let failureDetail: string | undefined;
 		try {
@@ -306,20 +305,26 @@ export class StartupSessionRecoveryCoordinator {
 			const preparationStartedAt = this.now();
 			let prepared: PreparedTaskSessionStart;
 			try {
-				prepared = await this.prepare(candidate, {
-					startupRecoveryToken: token,
-					resumeSessionIdOverride: candidate.originalResumeSessionId,
-					startupRecoverySemanticState: candidate.semanticState,
-					startupRecoverySemanticStateUncertain: candidate.semanticStateUncertain,
-					startupRecoveryWarningMessage: candidate.semanticStateWarning,
-				});
+				const resolved = await this.trackProducer(
+					this.prepare(candidate, {
+						startupRecoveryToken: token,
+						resumeSessionIdOverride: candidate.originalResumeSessionId,
+						startupRecoverySemanticState: candidate.semanticState,
+						startupRecoverySemanticStateUncertain: candidate.semanticStateUncertain,
+						startupRecoveryWarningMessage: candidate.semanticStateWarning,
+					}),
+				);
+				prepared = {
+					...resolved,
+					request: { ...resolved.request, startupRecoveryShutdown: this.shutdown.signal },
+				};
 			} catch (error) {
 				if (this.closed || !candidate.manager.isStartupRecoveryCurrent(taskId, token)) {
 					return { status: "cancelled", attempts, taskId };
 				}
 				failureDetail = errorMessage(error);
 				finalReason = "preparation_failed";
-				this.finalizeFailure(candidate, token, finalReason, null, undefined, failureDetail);
+				this.finalizeFailure(candidate, token, finalReason, null, failureDetail);
 				log.warn("startup recovery preparation failed without retrying deterministic setup", {
 					projectId: candidate.scope.projectId,
 					taskId,
@@ -355,6 +360,13 @@ export class StartupSessionRecoveryCoordinator {
 					}
 					started = launchResult;
 				} catch (error) {
+					if (
+						this.closed ||
+						isTaskSessionStartCancelledError(error) ||
+						!candidate.manager.isStartupRecoveryCurrent(taskId, token)
+					) {
+						return { status: "cancelled", attempts, taskId };
+					}
 					finalReason = "launch_failed";
 					failureDetail = errorMessage(error);
 					log.warn("startup recovery launch failed", {
@@ -367,11 +379,10 @@ export class StartupSessionRecoveryCoordinator {
 					continue;
 				}
 
-				if (!started.startedNewSession || !started.sessionInstanceId) {
+				if (this.closed || !started.startedNewSession || !started.sessionInstanceId) {
 					return { status: "cancelled", attempts, taskId };
 				}
 				lastSessionInstanceId = started.sessionInstanceId;
-				lastExitCode = undefined;
 				const readinessTimeoutMs = this.readinessTimeoutForAttempt(attempt);
 				const readinessStartedAt = this.now();
 				const outcome = await candidate.manager.waitForTaskSessionLaunch(
@@ -379,17 +390,17 @@ export class StartupSessionRecoveryCoordinator {
 					started.sessionInstanceId,
 					readinessTimeoutMs,
 				);
+				if (this.closed) return { status: "cancelled", attempts, taskId };
 				const readinessElapsedMs = Math.max(0, this.now() - readinessStartedAt);
 				if (outcome.status === "ready") {
 					if (this.stabilityMs > 0) {
 						await this.delay(this.stabilityMs);
 					}
-					if (!candidate.manager.isStartupRecoveryCurrent(taskId, token)) {
+					if (this.closed || !candidate.manager.isStartupRecoveryCurrent(taskId, token)) {
 						return { status: "cancelled", attempts, taskId };
 					}
 					if (!candidate.manager.isTaskSessionLaunchActive(taskId, started.sessionInstanceId, token)) {
 						finalReason = "exited";
-						lastExitCode = candidate.manager.store.getSummary(taskId)?.exitCode;
 						log.warn("startup recovery task exited during readiness stabilization", {
 							projectId: candidate.scope.projectId,
 							taskId,
@@ -422,10 +433,6 @@ export class StartupSessionRecoveryCoordinator {
 				}
 
 				finalReason = readinessFailureReason(outcome) ?? "launch_failed";
-				if (outcome.status === "exited") {
-					lastExitCode = outcome.exitCode;
-				}
-
 				if (
 					outcome.status === "timeout" &&
 					candidate.manager.isTaskSessionLaunchActive(taskId, started.sessionInstanceId, token)
@@ -465,7 +472,6 @@ export class StartupSessionRecoveryCoordinator {
 					// that race as an exit so timeout warnings never claim a process was
 					// preserved when no matching launch remains active.
 					finalReason = "exited";
-					lastExitCode = candidate.manager.store.getSummary(taskId)?.exitCode;
 				}
 				if (attempt === STARTUP_RECOVERY_MAX_ATTEMPTS) {
 					if (outcome.status === "identity_mismatch") {
@@ -493,7 +499,7 @@ export class StartupSessionRecoveryCoordinator {
 			if (this.closed || !candidate.manager.isStartupRecoveryCurrent(taskId, token)) {
 				return { status: "cancelled", attempts, taskId };
 			}
-			this.finalizeFailure(candidate, token, finalReason, lastSessionInstanceId, lastExitCode, failureDetail);
+			this.finalizeFailure(candidate, token, finalReason, lastSessionInstanceId, failureDetail);
 			log.warn("startup recovery exhausted bounded attempts", {
 				projectId: candidate.scope.projectId,
 				taskId,
@@ -506,7 +512,7 @@ export class StartupSessionRecoveryCoordinator {
 				return { status: "cancelled", attempts, taskId };
 			}
 			failureDetail = errorMessage(error);
-			this.finalizeFailure(candidate, token, "launch_failed", lastSessionInstanceId, lastExitCode, failureDetail);
+			this.finalizeFailure(candidate, token, "launch_failed", lastSessionInstanceId, failureDetail);
 			log.warn("startup recovery failed unexpectedly", {
 				projectId: candidate.scope.projectId,
 				taskId,
@@ -515,7 +521,9 @@ export class StartupSessionRecoveryCoordinator {
 			});
 			return { status: "exhausted", attempts, taskId, reason: "launch_failed" };
 		} finally {
-			candidate.manager.completeStartupRecovery(taskId, token);
+			// Shutdown can close the queue before launch, while its final session
+			// projection is still pending. Never acknowledge recovery just for leaving it.
+			candidate.manager.releaseStartupRecovery(taskId, token);
 		}
 	}
 }

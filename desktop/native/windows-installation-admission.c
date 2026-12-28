@@ -13,10 +13,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "windows-installation-admission.h"
 #include "windows-launch-custody.h"
+#include "windows-process-snapshot.h"
 
 #define ADMISSION_FD 198
-#define PATH_CAPACITY 32768
 extern int quarterdeck_shortcut(int operation);
 extern int quarterdeck_shortcut_paths(const wchar_t *target, const wchar_t *path, int operation);
 extern int quarterdeck_update_window(const wchar_t *script);
@@ -120,19 +121,33 @@ static int absolute_local_path(const wchar_t *path) {
         path[1] == L':' && path[2] == L'\\';
 }
 
-int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent) {
-    wchar_t current[PATH_CAPACITY];
-    if (!absolute_local_path(path) || wcslen(path) >= PATH_CAPACITY)
+/* Extended paths bypass DOS normalization. Never accept a namespace from the
+ * caller, or let an ambiguous component acquire a different meaning here. */
+static const wchar_t io_prefix[] = L"\\\\?\\";
+int quarterdeck_io_path(const wchar_t *path, wchar_t extended[PATH_CAPACITY]) {
+    if (!absolute_local_path(path) || wcslen(path) > PATH_CAPACITY - ARRAYSIZE(io_prefix) ||
+        wcspbrk(path + 3, L"/:*?\"<>|")) return 0;
+    for (const wchar_t *part = path + 3; ; ) {
+        const wchar_t *end = part + wcscspn(part, L"\\");
+        if (end == part || end[-1] == L'.' || end[-1] == L' ') return 0;
+        if (!*end) break;
+        part = end + 1;
+    }
+    return swprintf_s(extended, PATH_CAPACITY, L"%ls%ls", io_prefix, path) > 0;
+}
+
+int quarterdeck_checked_path(const wchar_t *path, int protected_parent, wchar_t extended[PATH_CAPACITY]) {
+    if (!quarterdeck_io_path(path, extended))
         return report_failure("ancestor path", "expected a local absolute path within the path limit", ERROR_SUCCESS);
-    wcscpy_s(current, PATH_CAPACITY, path);
-    wchar_t *slash = wcsrchr(current, L'\\');
-    if (!slash || slash <= current + 2)
+    wchar_t *drive = extended + ARRAYSIZE(io_prefix) - 1;
+    wchar_t *slash = wcsrchr(drive, L'\\');
+    if (!slash || slash <= drive + 2)
         return report_failure("ancestor path", "missing parent directory", ERROR_SUCCESS);
-    *slash = L'\0';
     int first = 1;
-    while (wcslen(current) > 3) {
+    while (slash > drive + 2) {
+        *slash = L'\0';
         const char *stage = first ? "parent directory" : "ancestor directory";
-        HANDLE directory = CreateFileW(current, READ_CONTROL | FILE_READ_ATTRIBUTES,
+        HANDLE directory = CreateFileW(extended, READ_CONTROL | FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
         if (directory == INVALID_HANDLE_VALUE) return report_failure(stage, "could not open directory", GetLastError());
@@ -150,20 +165,47 @@ int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent) {
         CloseHandle(directory);
         if (!ok) return 0;
         first = 0;
-        slash = wcsrchr(current, L'\\');
-        if (!slash) return report_failure("ancestor path", "invalid directory path", ERROR_SUCCESS);
-        if (slash == current + 2) break;
-        *slash = L'\0';
+        wchar_t *parent = wcsrchr(drive, L'\\');
+        *slash = L'\\';
+        if (!parent) return report_failure("ancestor path", "invalid directory path", ERROR_SUCCESS);
+        slash = parent;
     }
     return 1;
 }
 
-static HANDLE open_lock(const wchar_t *path, int exclusive, int *busy) {
+int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent) {
+    wchar_t extended[PATH_CAPACITY];
+    return quarterdeck_checked_path(path, protected_parent, extended);
+}
+
+static int physical_path(HANDLE file, const wchar_t *path) {
+    wchar_t actual[PATH_CAPACITY];
+    DWORD size = GetFinalPathNameByHandleW(file, actual, PATH_CAPACITY, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    return size > 4 && size < PATH_CAPACITY && !wcsncmp(actual, L"\\\\?\\", 4) &&
+        CompareStringOrdinal(actual + 4, -1, path, -1, TRUE) == CSTR_EQUAL;
+}
+
+HANDLE quarterdeck_open_regular_file(const wchar_t *path, int metadata) {
+    wchar_t extended[PATH_CAPACITY];
+    if (!quarterdeck_checked_path(path, metadata, extended)) return INVALID_HANDLE_VALUE;
+    HANDLE file = CreateFileW(extended, GENERIC_READ | READ_CONTROL, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (file == INVALID_HANDLE_VALUE) return file;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        physical_path(file, path) && (!metadata || quarterdeck_private_handle(file))) return file;
+    CloseHandle(file);
+    return INVALID_HANDLE_VALUE;
+}
+
+HANDLE quarterdeck_open_lock(const wchar_t *path, int exclusive, int *busy) {
     if (busy) *busy = 0;
-    if (!quarterdeck_safe_ancestors(path, 1)) return INVALID_HANDLE_VALUE;
-    SECURITY_ATTRIBUTES attributes = { sizeof(SECURITY_ATTRIBUTES), NULL, TRUE };
-    HANDLE file = CreateFileW(path, GENERIC_READ | READ_CONTROL,
-        exclusive ? 0 : FILE_SHARE_READ, &attributes, OPEN_ALWAYS,
+    wchar_t extended[PATH_CAPACITY];
+    if (!quarterdeck_checked_path(path, 1, extended)) return INVALID_HANDLE_VALUE;
+    /* Neither lock is inheritable. Only explicit duplicates cross a process boundary. */
+    HANDLE file = CreateFileW(extended, GENERIC_READ | READ_CONTROL,
+        exclusive ? 0 : FILE_SHARE_READ, NULL, OPEN_ALWAYS,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
@@ -179,18 +221,11 @@ static HANDLE open_lock(const wchar_t *path, int exclusive, int *busy) {
         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
         GetFileType(file) != FILE_TYPE_DISK) {
         report_failure("installation lock", "not a regular single-link file", ERROR_SUCCESS);
-    } else if (private_handle(file, "installation lock")) {
+    } else if (physical_path(file, path) && private_handle(file, "installation lock")) {
         return file;
     }
     CloseHandle(file);
     return INVALID_HANDLE_VALUE;
-}
-
-static int same_lock(HANDLE file, const wchar_t *path) {
-    wchar_t actual[PATH_CAPACITY];
-    DWORD size = GetFinalPathNameByHandleW(file, actual, PATH_CAPACITY, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    return size > 4 && size < PATH_CAPACITY && !wcsncmp(actual, L"\\\\?\\", 4) &&
-        !_wcsicmp(actual + 4, path) && private_handle(file, "installation lock");
 }
 
 static HANDLE invoking_parent(ULONGLONG *birth) {
@@ -216,14 +251,13 @@ static HANDLE invoking_parent(ULONGLONG *birth) {
 
 /* Duplicate into the installer process: helper death cannot release its mutation admission. */
 static int acquire_mutation(const wchar_t *path) {
-    /* Bridge the gap between the Electron window closing and native job drain.
-     * A deadline is never evidence: only exclusive admission and validated
-     * markers authorize mutation. Keep one budget for both kinds of contention. */
+    /* Each lock has its own evidence namespace. The selector gate still checks
+     * legacy launches; only generation reclamation waits for a v3 job drain. */
     ULONGLONG deadline = GetTickCount64() + 2000;
     HANDLE file;
     for (;;) {
         int busy;
-        file = open_lock(path, 1, &busy);
+        file = quarterdeck_open_lock(path, 1, &busy);
         if (file != INVALID_HANDLE_VALUE) break;
         if (!busy) return 73;
         if (GetTickCount64() >= deadline) {
@@ -278,7 +312,9 @@ static int release_mutation(const wchar_t *path, const wchar_t *handle_value, co
         if (parent) CloseHandle(parent);
         return refuse("installer identity changed or its admission is unavailable.");
     }
-    if (!same_lock(copy, path)) { CloseHandle(copy); CloseHandle(parent); return refuse("mutation handle changed."); }
+    if (!physical_path(copy, path) || !private_handle(copy, "installation lock")) {
+        CloseHandle(copy); CloseHandle(parent); return refuse("mutation handle changed.");
+    }
     CloseHandle(copy);
     BOOL ok = DuplicateHandle(parent, (HANDLE)(uintptr_t)value, GetCurrentProcess(), &copy, 0, FALSE,
         DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
@@ -310,56 +346,92 @@ static wchar_t *quote_argument(const wchar_t *value) {
     return result;
 }
 
-static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar_t *const *args) {
-    HANDLE file = open_lock(lock, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return 73;
-    if (!quarterdeck_safe_ancestors(host, 0)) { CloseHandle(file); return 73; }
-    /* Pin neither a project nor the verified app tree. Graphics drivers can
-     * create relative log directories in Electron's cwd, invalidating the app
-     * hash on the next launch or replacement. open_lock checked this private parent. */
-    wchar_t directory[PATH_CAPACITY];
-    wcscpy_s(directory, ARRAYSIZE(directory), lock);
-    wchar_t *separator = wcsrchr(directory, L'\\');
-    if (!separator) { CloseHandle(file); return 73; }
-    separator[1] = L'\0';
-    if (!SetCurrentDirectoryW(directory)) { CloseHandle(file); return refuse("could not select the private working directory."); }
-    /* Best effort: after ordinary app processes, before the backup watcher.
-     * Never request a retry dialog or treat shutdown ordering as drain proof. */
-    (void)SetProcessShutdownParameters(0x1f0, SHUTDOWN_NORETRY);
+/* Consume the active gate. The watcher is already running before an
+ * inheritable descriptor for Electron exists. No generation handle is in the CRT. */
+static int run_host(HANDLE file, const wchar_t *lock, const QuarterdeckSelectedHost *selected,
+                    const wchar_t *host, wchar_t **args) {
     int descriptor = _open_osfhandle((intptr_t)file, _O_RDONLY | _O_BINARY);
     if (descriptor < 0) { CloseHandle(file); return refuse("could not retain shared admission."); }
     if (descriptor != ADMISSION_FD) {
         if (_dup2(descriptor, ADMISSION_FD)) { _close(descriptor); return refuse("could not inherit admission."); }
         _close(descriptor);
     }
-    if (_wputenv_s(L"QUARTERDECK_INSTALLATION_LOCK_FD", L"198") ||
-        _wputenv_s(L"QUARTERDECK_INSTALLATION_LOCK_PATH", lock)) return refuse("could not publish admission.");
+    if (!SetHandleInformation((HANDLE)_get_osfhandle(ADMISSION_FD), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
+        _wputenv_s(L"QUARTERDECK_INSTALLATION_LOCK_FD", L"198") ||
+        _wputenv_s(L"QUARTERDECK_INSTALLATION_LOCK_PATH", lock) ||
+        _wputenv_s(L"QUARTERDECK_INSTALLATION_ID", selected ? selected->id : L"") ||
+        _wputenv_s(L"QUARTERDECK_INSTALLATION_SELECTOR_SHA256", selected ? selected->selector_sha256 : L"")) {
+        _close(ADMISSION_FD);
+        return refuse("could not publish admission.");
+    }
     size_t count = 0;
     while (args[count]) ++count;
     wchar_t **quoted = (wchar_t **)calloc(count + 1, sizeof(wchar_t *));
     if (!quoted) { _close(ADMISSION_FD); return refuse("could not prepare native launch."); }
     int valid = 1;
     for (size_t i = 0; i < count; ++i) {
-        quoted[i] = quote_argument(args[i]);
+        quoted[i] = quote_argument(i ? args[i] : host);
         if (!quoted[i]) valid = 0;
     }
-    QuarterdeckLaunchCustody custody;
-    if (!valid || !quarterdeck_begin_launch(lock, (HANDLE)_get_osfhandle(ADMISSION_FD), &custody)) {
-        for (size_t i = 0; i < count; ++i) free(quoted[i]);
-        free(quoted);
-        _close(ADMISSION_FD);
-        return refuse("could not establish native descendant custody.");
-    }
+    /* A namespace prefix here would change the host's process.execPath and fail generation identity. */
     intptr_t result = valid ? _wspawnv(_P_WAIT, host, (const wchar_t *const *)quoted) : -1;
+    _close(ADMISSION_FD); /* Electron exited. Do not pin selection during descendant drain. */
     for (size_t i = 0; i < count; ++i) free(quoted[i]);
     free(quoted);
-    int drained = quarterdeck_end_launch(&custody);
-    _close(ADMISSION_FD);
-    if (!drained) return refuse("the launcher could not release native descendant custody. Retry installation after managed commands exit.");
     return result < 0 ? refuse("could not launch the admitted host.") : (int)result;
 }
 
+static int launch_admitted(const wchar_t *lock, const wchar_t *executable, wchar_t **args) {
+    HANDLE active = quarterdeck_open_lock(lock, 0, NULL);
+    if (active == INVALID_HANDLE_VALUE) return 73;
+    /* Pin neither a project nor the verified app tree. Graphics drivers can
+     * create relative log directories in Electron's cwd, invalidating the app hash. */
+    wchar_t directory[PATH_CAPACITY];
+    wcscpy_s(directory, ARRAYSIZE(directory), lock);
+    wchar_t *separator = wcsrchr(directory, L'\\');
+    if (!separator) { CloseHandle(active); return 73; }
+    separator[1] = L'\0';
+    if (!SetCurrentDirectoryW(directory)) { CloseHandle(active); return refuse("could not select the private working directory."); }
+    (void)SetProcessShutdownParameters(0x1f0, SHUTDOWN_NORETRY);
+    QuarterdeckLaunchCustody custody;
+#ifdef QUARTERDECK_ADMISSION_TEST
+    /* The explicit legacy test command uses one lock and the original packaged watcher. */
+    if (!quarterdeck_safe_ancestors(executable, 0) || !quarterdeck_begin_launch(lock, active, &custody)) {
+        CloseHandle(active);
+        return refuse("could not establish native descendant custody.");
+    }
+    int result = run_host(active, lock, NULL, executable, args);
+#else
+    static QuarterdeckSelectedHost selected;
+    if (!quarterdeck_select_host(directory, executable, &selected)) {
+        CloseHandle(active);
+        return refuse("could not verify the selected desktop installation. Repair the npm installation.");
+    }
+    if (!quarterdeck_begin_launch(selected.lock, selected.generation, &custody)) {
+        CloseHandle(selected.image);
+        CloseHandle(selected.generation);
+        CloseHandle(active);
+        return refuse("could not establish native descendant custody.");
+    }
+    int result = run_host(active, lock, &selected, selected.host, args);
+    CloseHandle(selected.image);
+#endif
+    int drained = quarterdeck_end_launch(&custody);
+#ifndef QUARTERDECK_ADMISSION_TEST
+    CloseHandle(selected.generation);
+#endif
+    return drained ? result : refuse("the launcher could not release native descendant custody. Retry installation after managed commands exit.");
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-process-snapshot")) {
+        if (argc != 2) return refuse("invalid process snapshot arguments.");
+        return quarterdeck_process_snapshot();
+    }
+    if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-terminate-process")) {
+        if (argc != 4) return refuse("invalid process termination arguments.");
+        return quarterdeck_terminate_process(argv[2], argv[3]);
+    }
     if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-watch-launch"))
         return argc == 7 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4], argv[5], argv[6]) : 73;
 #ifdef QUARTERDECK_ADMISSION_TEST
@@ -393,7 +465,7 @@ int wmain(int argc, wchar_t **argv) {
         return operation < 0 ? 73 : quarterdeck_shortcut_paths(argv[3], argv[4], operation);
     }
     if (argc >= 5 && !wcscmp(argv[1], L"--quarterdeck-test-exec"))
-        return launch_admitted(argv[2], argv[3], (const wchar_t *const *)&argv[3]);
+        return launch_admitted(argv[2], argv[3], &argv[3]);
     const wchar_t *lock = argc >= 3 ? argv[2] : NULL;
 #else
     if (argc == 2 && !wcscmp(argv[1], L"--quarterdeck-shortcut-install")) return quarterdeck_shortcut(0);
@@ -412,26 +484,24 @@ int wmain(int argc, wchar_t **argv) {
     if (written < 0) return refuse("installation path is too long.");
     const wchar_t *lock = canonical_lock;
     if (argc >= 3 && (!wcscmp(argv[1], L"--quarterdeck-acquire-mutation") ||
-        !wcscmp(argv[1], L"--quarterdeck-release-mutation")) && _wcsicmp(argv[2], lock))
-        return refuse("the installation lock path is not canonical.");
+        !wcscmp(argv[1], L"--quarterdeck-release-mutation"))) {
+        if (!quarterdeck_canonical_lock(canonical_lock, argv[2])) return refuse("the installation lock path is not canonical.");
+        lock = argv[2];
+    }
 #endif
     if (argc == 3 && !wcscmp(argv[1], L"--quarterdeck-acquire-mutation")) return acquire_mutation(lock);
     if (argc == 5 && !wcscmp(argv[1], L"--quarterdeck-release-mutation"))
         return release_mutation(lock, argv[3], argv[4]);
 #ifndef QUARTERDECK_ADMISSION_TEST
-    static wchar_t executable[PATH_CAPACITY], app[PATH_CAPACITY], host[PATH_CAPACITY];
+    static wchar_t executable[PATH_CAPACITY], dispatcher[PATH_CAPACITY];
     if (FAILED(login_profile(&profile))) return refuse("login profile is unavailable.");
-    written = swprintf_s(app, PATH_CAPACITY, L"%ls\\AppData\\Local\\Programs\\Quarterdeck\\", profile);
+    written = swprintf_s(dispatcher, PATH_CAPACITY, L"%ls\\AppData\\Local\\Programs\\Quarterdeck\\Quarterdeck.exe", profile);
     CoTaskMemFree(profile);
     DWORD length = GetModuleFileNameW(NULL, executable, PATH_CAPACITY);
-    if (written < 0 || !length || length >= PATH_CAPACITY || _wcsnicmp(executable, app, wcslen(app)))
+    if (written < 0 || !length || length >= PATH_CAPACITY ||
+        CompareStringOrdinal(executable, -1, dispatcher, -1, TRUE) != CSTR_EQUAL)
         return refuse("open the npm-managed Quarterdeck app or repair desktop installation.");
-    const wchar_t *relative = executable + wcslen(app);
-    if (!wcscmp(relative, L"Quarterdeck.exe")) written = swprintf_s(host, PATH_CAPACITY, L"%lshost\\Quarterdeck.exe", app);
-    else return refuse("unrecognized native desktop entrypoint.");
-    if (written < 0) return refuse("desktop host path is too long.");
-    argv[0] = host;
-    return launch_admitted(lock, host, (const wchar_t *const *)argv);
+    return launch_admitted(lock, dispatcher, argv);
 #else
     return refuse("this native Windows admission helper requires an explicit installation operation.");
 #endif

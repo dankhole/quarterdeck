@@ -1,10 +1,20 @@
 import {
+	DESKTOP_LAUNCH_PROTOCOL_VERSION,
 	type DesktopLaunchAppIdentity,
 	type DesktopLaunchRequest,
 	desktopLaunchRequestSchema,
 } from "../../src/shared/desktop-launch-contract.js";
 
 export type DesktopLaunchIdentity = DesktopLaunchAppIdentity & { stateHome: string };
+
+/** A native focus request must identify its Windows generation just like a CLI project open. */
+export function desktopInstanceRequest(
+	request: DesktopLaunchRequest | null,
+	identity: DesktopLaunchIdentity | null,
+): DesktopLaunchRequest | null {
+	if (request || !identity?.installId) return request;
+	return { ...identity, schemaVersion: DESKTOP_LAUNCH_PROTOCOL_VERSION };
+}
 
 export function desktopLaunchRefusal(value: unknown, identity: DesktopLaunchIdentity | null): string | null {
 	const parsed = desktopLaunchRequestSchema.safeParse(value);
@@ -17,6 +27,7 @@ export function desktopLaunchRefusal(value: unknown, identity: DesktopLaunchIden
 		return "The running Quarterdeck app uses a different state home. Quit it and run quarterdeck --desktop again with the intended QUARTERDECK_STATE_HOME.";
 	if (
 		parsed.data.appPath !== identity.appPath ||
+		parsed.data.installId !== identity.installId ||
 		parsed.data.arch !== identity.arch ||
 		parsed.data.buildId !== identity.buildId ||
 		parsed.data.appAsarSha256 !== identity.appAsarSha256

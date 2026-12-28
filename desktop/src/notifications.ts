@@ -8,6 +8,7 @@ import {
 	DesktopNotificationSubscription,
 	type DesktopNotificationSubscriptionOptions,
 } from "./notification-subscription.js";
+import { WindowsNotificationBanners } from "./windows-notification-banners.js";
 
 export interface DesktopNotificationsOptions
 	extends Pick<
@@ -16,6 +17,7 @@ export interface DesktopNotificationsOptions
 	> {
 	synthetic: boolean;
 	nativeNotifications: boolean;
+	windowsBannerLauncher?: string;
 	isCurrent: () => boolean;
 	onClick: (target: DesktopNotificationNavigation) => void;
 	onAudioFailure: (eventType: NotificationToneEventType) => void;
@@ -35,6 +37,7 @@ const workNotificationBody: Record<WorkNotificationKind, string> = {
 /** Main owns custom tones independently from renderer health and macOS banner permission. */
 export class DesktopNotifications {
 	private readonly audio: DesktopNotificationAudioPlayer;
+	private readonly windowsBanners?: WindowsNotificationBanners;
 	private readonly subscription: DesktopNotificationSubscription;
 	private disposal: Promise<void> | null = null;
 
@@ -45,17 +48,27 @@ export class DesktopNotifications {
 			playback: options.synthetic ? new SimulatedNotificationTonePlayback(options.runtime) : undefined,
 			onFailure: options.onAudioFailure,
 		});
+		if (options.windowsBannerLauncher)
+			this.windowsBanners = new WindowsNotificationBanners(options.windowsBannerLauncher);
 		const showBanner = (subtitle: string, body: string, target: () => DesktopNotificationNavigation) => {
 			if (options.synthetic || !options.nativeNotifications || !options.isCurrent()) return;
-			const notification = new Notification({ title: "Quarterdeck", subtitle, body, silent: true });
-			notification.once("click", () => {
+			const click = () => {
 				if (options.isCurrent()) options.onClick(target());
-			});
+			};
+			if (this.windowsBanners) {
+				void this.windowsBanners.show(body, click);
+				return;
+			}
+			const notification = new Notification({ title: "Quarterdeck", subtitle, body, silent: true });
+			notification.once("click", click);
 			notification.show();
 		};
 		this.subscription = new DesktopNotificationSubscription({
 			...options,
-			onPresentationReset: this.audio.stop,
+			onPresentationReset: () => {
+				this.windowsBanners?.clear();
+				this.audio.stop();
+			},
 			onNotification: (event) => {
 				if (!options.isCurrent()) return;
 				this.audio.play(event.eventType, event.volume, event);
@@ -78,6 +91,7 @@ export class DesktopNotifications {
 	stop(): Promise<void> {
 		if (this.disposal) return this.disposal;
 		this.subscription.stop();
+		this.windowsBanners?.clear();
 		// Guarded quit awaits asset cleanup, including preparation already in flight.
 		// A stalled filesystem must not indefinitely retain the app's quit lease.
 		let timer: ReturnType<typeof setTimeout>;

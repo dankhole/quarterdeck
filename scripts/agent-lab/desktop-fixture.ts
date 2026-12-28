@@ -2,7 +2,6 @@ import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { desktopResourcesPath } from "../../src/desktop-install/layout.js";
 import { runDesktopInstallCommand } from "../../src/desktop-install/macos.js";
 import { resolveCanonicalRuntimeStateHome } from "../../src/server/runtime-ownership.js";
 import type { DesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
@@ -12,7 +11,12 @@ import {
 	removeDesktopProviderProfiles,
 	resolveDesktopProvider,
 } from "./desktop-provider";
-import type { DesktopAgentMode, DesktopLabConfig, DesktopLabManifest } from "./desktop-types";
+import {
+	type DesktopAgentMode,
+	type DesktopLabConfig,
+	type DesktopLabManifest,
+	desktopLabResourcesPath,
+} from "./desktop-types";
 import { prepareWindowsDesktopLabApp, type WindowsDesktopLabInstallation } from "./desktop-windows-fixture";
 import { buildAgentLabEnvironment } from "./environment";
 import { prepareAgentLabFixture, requireInstalledWindowsFakeAgentNode } from "./fixture";
@@ -74,7 +78,8 @@ export async function prepareDesktopLabFixture(options: {
 	agentMode?: DesktopAgentMode;
 	sourceEnvironment?: NodeJS.ProcessEnv;
 }): Promise<DesktopLabFixture> {
-	let app = await resolveDesktopAppExecutable(options.appPath);
+	let app: Pick<DesktopLabManifest, "appPath" | "physicalAppPath" | "executablePath"> =
+		await resolveDesktopAppExecutable(options.appPath);
 	let windowsInstallation: WindowsDesktopLabInstallation | undefined;
 	const repoRoot = options.repoRoot ?? AGENT_LAB_REPO_ROOT;
 	const source = options.sourceEnvironment ?? process.env;
@@ -94,13 +99,17 @@ export async function prepareDesktopLabFixture(options: {
 		const tempRoot = await realpath(launch.tempRoot);
 		if (process.platform === "win32") {
 			const prepared = await prepareWindowsDesktopLabApp(app.appPath, tempRoot, launch.artifactDir);
-			app = { appPath: prepared.appPath, executablePath: prepared.executablePath };
+			app = {
+				appPath: prepared.appPath,
+				physicalAppPath: prepared.installation.initial.physicalAppPath,
+				executablePath: prepared.executablePath,
+			};
 			windowsInstallation = prepared.installation;
 		}
 		// The candidate ships the provider hook command. Do not load the source CLI
 		// through TSX for each synthetic hook. On Windows use the installed copy,
 		// and independently keep the PATH-based fake provider's exact Node guard.
-		const runtime = join(desktopResourcesPath(app.appPath, process.platform), "runtime");
+		const runtime = join(desktopLabResourcesPath(app), "runtime");
 		const packagedHooks =
 			launch.agent.mode === "fake"
 				? {
@@ -211,6 +220,7 @@ export async function prepareDesktopLabFixture(options: {
 						launchRequest: {
 							schemaVersion: 1 as const,
 							version: windowsInstallation.initial.version,
+							installId: windowsInstallation.initial.installId,
 							appPath: app.appPath,
 							arch: windowsInstallation.initial.arch,
 							buildId: windowsInstallation.initial.buildId,

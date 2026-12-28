@@ -12,8 +12,8 @@ import {
 	type Response,
 } from "playwright-core";
 import { areFileSystemPathsEqual, isFileSystemPathWithin } from "../../src/core/path-comparison.js";
+import { WINDOWS_SHUTDOWN_LIMIT_MS } from "../../src/core/windows-process-timing.js";
 import { setDesktopTreeWritable } from "../../src/desktop-install/files.js";
-import { desktopResourcesPath } from "../../src/desktop-install/layout.js";
 import { DESKTOP_LAUNCH_ARGUMENT, serializeDesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
 import { DesktopConfigObserver } from "./desktop-config-evidence";
 import type { DesktopEvaluationModule, DesktopReobserveEvaluationModule } from "./desktop-evaluation-types";
@@ -36,7 +36,12 @@ import {
 } from "./desktop-second-launch";
 import { captureDesktopShutdownEvidence } from "./desktop-shutdown-evidence";
 import { DesktopSocketObserver } from "./desktop-sockets";
-import { type DesktopLabProcess, type DesktopLabShutdownEvidence, DesktopProcessEvidenceSchema } from "./desktop-types";
+import {
+	type DesktopLabProcess,
+	type DesktopLabShutdownEvidence,
+	DesktopProcessEvidenceSchema,
+	desktopLabResourcesPath,
+} from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
 import { captureDesktopDiagnosticSnapshot } from "./snapshot";
 
@@ -57,6 +62,10 @@ export async function withDesktopDeadline<T>(operation: Promise<T>, label: strin
 		clearTimeout(timer);
 	}
 }
+
+// Windows supervisor allows 5s beyond runtime shutdown for IPC and helper exit.
+// Leave another 10s for the guarded window, native launcher and SDK to finish.
+export const WINDOWS_LAB_GRACEFUL_CLOSE_MS = WINDOWS_SHUTDOWN_LIMIT_MS + 5_000 + 10_000;
 
 const MAX_LOG_BYTES = 256_000;
 
@@ -371,10 +380,7 @@ export class DesktopLabDriver {
 			if (
 				state.mainPid !== originalMain.pid ||
 				!state.packaged ||
-				!areFileSystemPathsEqual(
-					state.appPath,
-					join(desktopResourcesPath(this.fixture.manifest.appPath, process.platform), "app.asar"),
-				) ||
+				!areFileSystemPathsEqual(state.appPath, join(desktopLabResourcesPath(this.fixture.manifest), "app.asar")) ||
 				!areFileSystemPathsEqual(state.userDataPath, this.fixture.config.userDataPath)
 			)
 				throw new Error("Desktop renderer observation found another application fixture.");
@@ -914,6 +920,10 @@ export class DesktopLabDriver {
 			}
 		}
 		if (this.application) {
+			// Start the private witness under this cleanup owner, before the last exact-identity census.
+			const duringQuit = normalAcceptance
+				? await this.fixture.windowsInstallation?.prepareSurvivor?.().catch(remember)
+				: undefined;
 			try {
 				await this.trackProcesses();
 			} catch (error) {
@@ -935,7 +945,18 @@ export class DesktopLabDriver {
 					});
 					await exited;
 				};
-				await withDesktopDeadline(close(), "Electron graceful close", 15_000);
+				const closing = close();
+				if (duringQuit) {
+					// The SDK waits for the launcher, which must outlive the witness. The probe
+					// separately bounds app/helper exit and releases the witness even on failure.
+					void closing.catch(() => {}); // observed below, including early SDK rejection
+					await duringQuit().catch(remember);
+				}
+				await withDesktopDeadline(
+					closing,
+					"Electron graceful close",
+					process.platform === "win32" ? WINDOWS_LAB_GRACEFUL_CLOSE_MS : 15_000,
+				);
 				// This records the SDK exit boundary, not a typed runtime shutdown receipt.
 				shutdown.gracefulQuit.outcome = "sdk_close_completed";
 			} catch (error) {

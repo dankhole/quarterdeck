@@ -5,20 +5,33 @@
 #include <propvarutil.h>
 #include <wrl/client.h>
 #include <string>
+#include "windows-installation-admission.h"
 
 using Microsoft::WRL::ComPtr;
 static const wchar_t *app_id = L"io.github.dankhole.quarterdeck";
 static const wchar_t *toast_activator_id = L"{9F9BE395-DF1B-4B4D-9D69-34C87D55AF80}";
 static const DWORD fixed_target_flags = SLDF_FORCE_NO_LINKTRACK | SLDF_DISABLE_LINK_PATH_TRACKING;
 
+// Electron's WinRT setup may substitute the same-named launcher above its
+// host. Recognize only those two exact generation paths, never an arbitrary
+// target under versions/. This also permits repair after a generation retires.
+static bool generation_target(const wchar_t *current, const std::wstring& directory) {
+    const std::wstring prefix = directory + L"\\versions\\";
+    if (wcslen(current) <= prefix.size() + INSTALL_ID_LENGTH || _wcsnicmp(current, prefix.c_str(), prefix.size()))
+        return false;
+    const wchar_t *id = current + prefix.size();
+    const wchar_t *suffix = id + INSTALL_ID_LENGTH;
+    return quarterdeck_valid_install_id(id, INSTALL_ID_LENGTH) &&
+        (!_wcsicmp(suffix, L"\\app\\Quarterdeck.exe") || !_wcsicmp(suffix, L"\\app\\host\\Quarterdeck.exe"));
+}
+
 static int shortcut_operation(const wchar_t *target, const wchar_t *path, int operation) {
     const std::wstring bootstrap(target);
     const auto separator = bootstrap.find_last_of(L"\\/");
     if (separator == std::wstring::npos) return 73;
     const std::wstring app_directory = bootstrap.substr(0, separator);
-    const std::wstring host_directory = app_directory + L"\\host";
     const std::wstring legacy_host = app_directory + L"\\QuarterdeckHost.exe";
-    const std::wstring nested_host = host_directory + L"\\Quarterdeck.exe";
+    const std::wstring nested_host = app_directory + L"\\host\\Quarterdeck.exe";
     GUID desired_activator;
     if (FAILED(CLSIDFromString(toast_activator_id, &desired_activator))) return 73;
     ComPtr<IShellLinkW> link;
@@ -36,7 +49,8 @@ static int shortcut_operation(const wchar_t *target, const wchar_t *path, int op
         bool owned = SUCCEEDED(persisted->Load(path, STGM_READ)) &&
             SUCCEEDED(link->GetPath(current, 32768, nullptr, SLGP_RAWPATH)) &&
             (!_wcsicmp(current, target) || (!_wcsicmp(bootstrap.c_str() + separator + 1, L"Quarterdeck.exe") &&
-                (!_wcsicmp(current, legacy_host.c_str()) || !_wcsicmp(current, nested_host.c_str())))) &&
+                (!_wcsicmp(current, legacy_host.c_str()) || !_wcsicmp(current, nested_host.c_str()) ||
+                    generation_target(current, app_directory)))) &&
             SUCCEEDED(link->GetArguments(arguments, 32768)) && !arguments[0] &&
             SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ID, &identity)) && identity.vt == VT_LPWSTR &&
             identity.pwszVal && !wcscmp(identity.pwszVal, app_id);
@@ -51,7 +65,7 @@ static int shortcut_operation(const wchar_t *target, const wchar_t *path, int op
             PropVariantInit(&activator);
             const bool valid = !_wcsicmp(current, target) &&
                 SUCCEEDED(link->GetWorkingDirectory(working_directory, 32768)) &&
-                !_wcsicmp(working_directory, host_directory.c_str()) &&
+                !_wcsicmp(working_directory, app_directory.c_str()) &&
                 SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ToastActivatorCLSID, &activator)) &&
                 activator.vt == VT_CLSID && activator.puuid && IsEqualGUID(*activator.puuid, desired_activator) &&
                 SUCCEEDED(link.As(&data)) && SUCCEEDED(data->GetFlags(&flags)) &&
@@ -84,7 +98,7 @@ static int shortcut_operation(const wchar_t *target, const wchar_t *path, int op
     if (SUCCEEDED(result)) result = properties->SetValue(PKEY_AppUserModel_ToastActivatorCLSID, activator);
     PropVariantClear(&activator);
     if (FAILED(result) || FAILED(properties->Commit()) || FAILED(link->SetPath(target)) ||
-        FAILED(link->SetWorkingDirectory(host_directory.c_str())) ||
+        FAILED(link->SetWorkingDirectory(app_directory.c_str())) ||
         FAILED(link->SetArguments(L"")) || FAILED(link->SetDescription(L"Quarterdeck coding agents")) ||
         FAILED(link->SetIconLocation(target, 0))) return 73;
     // The canonical install path stays fixed across replacements. Do not let

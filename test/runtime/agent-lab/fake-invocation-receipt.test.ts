@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { collectOwnedDesktopProcesses, listDesktopProcesses } from "../../../scripts/agent-lab/desktop-processes";
 import {
+	assertFakeInvocationReceipts,
 	type FakeInvocationReceipt,
 	FakeInvocationReceiptSchema,
 	hasFakeCodexHistory,
@@ -31,6 +32,7 @@ const receipt: FakeInvocationReceipt = {
 	providerSessionId: "agent-lab-abc12",
 	resumeKind: "targeted",
 	requestedSessionId: "agent-lab-abc12",
+	promptPresent: false,
 	historyPresent: true,
 };
 
@@ -63,8 +65,8 @@ async function withFixture(
 
 async function launchFake(
 	environment: NodeJS.ProcessEnv,
-	options: { taskId: string; sessionInstanceId?: string; requestedSessionId?: string },
-): Promise<{ pid: number; completion: Promise<unknown> }> {
+	options: { taskId: string; sessionInstanceId?: string; requestedSessionId?: string; replayPrompt?: boolean },
+): Promise<{ pid: number; completion: Promise<unknown>; stop: () => boolean }> {
 	const launch = await prepareAgentLaunch({
 		agentId: "codex",
 		taskId: options.taskId,
@@ -73,7 +75,7 @@ async function launchFake(
 		projectPath: "/synthetic/project",
 		projectId: "project-one",
 		hookSessionInstanceId: options.sessionInstanceId,
-		prompt: "synthetic-only prompt",
+		prompt: !options.requestedSessionId || options.replayPrompt ? "synthetic-only prompt" : "",
 		resumeConversation: options.requestedSessionId !== undefined,
 		resumeSessionId: options.requestedSessionId,
 	});
@@ -92,7 +94,7 @@ async function launchFake(
 	execution.child.stdin?.end("/exit 0\n");
 	const pid = execution.child.pid;
 	if (!pid) throw new Error("Synthetic provider did not start.");
-	return { pid, completion: execution };
+	return { pid, completion: execution, stop: () => execution.child.kill() };
 }
 
 describe("fake invocation receipts", () => {
@@ -176,6 +178,7 @@ describe("fake invocation receipts", () => {
 			expect(await readFakeInvocationReceipt({ stateHome, sessionInstanceId: "launch-one" })).toEqual({
 				...receipt,
 				pid: fresh.pid,
+				promptPresent: true,
 				resumeKind: "fresh",
 				requestedSessionId: null,
 			});
@@ -197,10 +200,48 @@ describe("fake invocation receipts", () => {
 				sessionInstanceId: "launch-two",
 				pid: resumed.pid,
 			});
+			const replay = await launchFake(environment, {
+				taskId: "abc12",
+				sessionInstanceId: "launch-three",
+				requestedSessionId: "agent-lab-abc12",
+				replayPrompt: true,
+			});
+			await replay.completion;
+			expect(await readFakeInvocationReceipt({ stateHome, sessionInstanceId: "launch-three" })).toEqual({
+				...receipt,
+				sessionInstanceId: "launch-three",
+				pid: replay.pid,
+				promptPresent: true,
+			});
 			expect(await readFile(historyPath)).toEqual(before);
 			expect(
-				await readFile(resolveFakeInvocationReceiptPath({ stateHome, sessionInstanceId: "launch-two" }), "utf8"),
+				await readFile(resolveFakeInvocationReceiptPath({ stateHome, sessionInstanceId: "launch-three" }), "utf8"),
 			).not.toContain("synthetic-only prompt");
+		});
+	});
+
+	it("holds a targeted synthetic worker before readiness until the test stops its own child", async () => {
+		await withFixture(async ({ environment, stateHome }) => {
+			const history = await resolveFakeCodexHistoryPath(environment, receipt.providerSessionId);
+			await initializeFreshFakeCodexHistory(history, receipt.providerSessionId, "0.157.0");
+			const { taskId, sessionInstanceId, providerSessionId } = receipt;
+			const worker = await launchFake(
+				{ ...environment, QUARTERDECK_AGENT_LAB_HOLD_CODEX_RESUME: "1" },
+				{ taskId, sessionInstanceId, requestedSessionId: providerSessionId },
+			);
+			const completion = worker.completion.catch((error: unknown) => error);
+			try {
+				await expect
+					.poll(() => readFakeInvocationReceipt({ stateHome, sessionInstanceId }), { timeout: 15_000 })
+					.toEqual({ ...receipt, pid: worker.pid, heldBeforeSessionStart: true });
+			} finally {
+				worker.stop();
+				await completion;
+			}
+			expect(await completion).toMatchObject({
+				killed: true,
+				stdout: expect.not.stringContaining("AGENT LAB READY"),
+			});
 		});
 	});
 
@@ -267,6 +308,19 @@ describe("fake invocation receipts", () => {
 		});
 	});
 
+	it("preserves the first receipt and exposes a second worker reusing its launch identity", async () => {
+		await withFixture(async ({ stateHome }) => {
+			await writeFakeInvocationReceipt({ stateHome, receipt });
+			await expect(writeFakeInvocationReceipt({ stateHome, receipt: { ...receipt, pid: 456 } })).rejects.toThrow(
+				"Duplicate fake invocation",
+			);
+			expect(await readFakeInvocationReceipt({ stateHome, sessionInstanceId: receipt.sessionInstanceId })).toEqual(
+				receipt,
+			);
+			await expect(assertFakeInvocationReceipts(stateHome, [receipt])).rejects.toThrow("found 2");
+		});
+	});
+
 	it("bounds strict receipts and refuses another launch identity or symlink target", async () => {
 		await withFixture(async ({ root, stateHome }) => {
 			expect(await readFakeInvocationReceipt({ stateHome, sessionInstanceId: "launch-one" })).toBeNull();
@@ -285,9 +339,18 @@ describe("fake invocation receipts", () => {
 				"byte limit",
 			);
 			await rm(path);
-			const outside = join(root, "outside-receipt");
+			const external = join(root, "outside-receipts");
+			await mkdir(external);
+			const outside = join(external, basename(path));
 			await writeFile(outside, "untouched");
-			await symlink(outside, path);
+			try {
+				await symlink(outside, path);
+			} catch (error) {
+				// Non-elevated Windows without Developer Mode can still exercise an actual redirect.
+				if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+				await rmdir(dirname(path));
+				await symlink(external, dirname(path), "junction");
+			}
 			await expect(writeFakeInvocationReceipt({ stateHome, receipt })).rejects.toThrow("symlinks");
 			await expect(readFakeInvocationReceipt({ stateHome, sessionInstanceId: "launch-one" })).rejects.toThrow(
 				"symlinks",

@@ -13,7 +13,11 @@ import {
 	createConversationReadService,
 	resolveDefaultConversationHistoryRoots,
 } from "../conversation/index.js";
-import type { IRuntimeHostIntegrations, RuntimeProjectStateResponse } from "../core";
+import type {
+	IRuntimeHostIntegrations,
+	RuntimeOwnedProcessShutdownOutcome,
+	RuntimeProjectStateResponse,
+} from "../core";
 import {
 	areFileSystemPathsEqual,
 	buildQuarterdeckRuntimeUrl,
@@ -34,7 +38,6 @@ import {
 	TaskResourceOperationCoordinator,
 } from "../core";
 import { getRuntimeHomePath } from "../core/runtime-state-home.js";
-import { WINDOWS_SHUTDOWN_LIMIT_MS } from "../core/windows-process-timing.js";
 import { handleDiagnosticsHttpRequest, type RuntimeDiagnostics } from "../diagnostics";
 import {
 	ClaudeStructuredOwnerRegistry,
@@ -101,7 +104,7 @@ import { handleRuntimeHostEventRequest } from "./runtime-host-event-endpoint";
 import type { RuntimeHostEventLedger } from "./runtime-host-event-ledger";
 import { observeRuntimeApiRequest } from "./runtime-request-diagnostics";
 import type { RuntimeSessionPersistence } from "./runtime-session-persistence";
-import { RuntimeStartupCleanupError } from "./runtime-startup-cleanup";
+import { rollbackRuntimeStartup } from "./runtime-startup-cleanup";
 import type { RuntimeStateHub } from "./runtime-state-hub";
 import { createTaskProgressPreview } from "./task-progress-preview";
 import {
@@ -121,8 +124,16 @@ interface DisposeTrackedProjectResult {
 	projectPath: string | null;
 }
 
+export interface RuntimeServerStartupCleanup {
+	prepare: () => Promise<void>;
+	stopOwnedProcesses: (stopSessions: () => void) => Promise<RuntimeOwnedProcessShutdownOutcome>;
+	close: () => Promise<void>;
+}
+
 export interface CreateRuntimeServerDependencies {
 	beforeProcessSnapshot?: () => void;
+	/** Transfer unstarted rollback steps to bootstrap's single shutdown coordinator. */
+	registerStartupCleanup?: (cleanup: RuntimeServerStartupCleanup) => void;
 	listenPort?: number;
 	clientAccess?: RuntimeClientAccess;
 	persistenceAllowed?: () => boolean;
@@ -1646,66 +1657,41 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		shuttingDown = true;
 		startupStructuredOwners?.fenceLaunches();
 		startupCodeNavigation?.fenceLaunches();
-		const cleanup = (async () => {
-			const failures: unknown[] = [];
-			try {
-				deps.projectRegistry.stopMaintenance();
-				deps.projectRegistry.setProjectRemovalPreparationHandler(null);
-			} catch (cleanupError) {
-				failures.push(cleanupError);
-			}
-			const prepared = await Promise.allSettled(
-				startupPreparation.map((prepare) => Promise.resolve().then(prepare)),
-			);
-			failures.push(...prepared.filter((result) => result.status === "rejected").map((result) => result.reason));
+		startupPreparation.push(() => deps.projectRegistry.setProjectRemovalPreparationHandler(null));
+		startupPreparation.push(() => deps.projectRegistry.waitForMaintenance?.());
+		const prepare = async () => {
+			const prepared = await Promise.allSettled(startupPreparation.map((step) => Promise.resolve().then(step)));
 			await waitForPendingAgentAvailabilityProbes();
-			try {
-				deps.beforeProcessSnapshot?.();
-			} catch (cleanupError) {
-				failures.push(cleanupError);
-			}
+			const failures = prepared.filter((result) => result.status === "rejected").map((result) => result.reason);
+			if (failures.length) throw new AggregateError(failures, "Runtime startup preparation failed.");
+		};
+		const stopOwnedProcesses = async (stopSessions: () => void) => {
 			const managers = deps.projectRegistry.listManagedProjects().map(({ terminalManager }) => terminalManager);
-			for (const manager of managers) {
-				try {
-					manager.stopReconciliation();
-				} catch (cleanupError) {
-					failures.push(cleanupError);
-				}
-			}
-			let sessionsPrepared = false;
-			const prepareStartupSessions = () => {
-				if (sessionsPrepared) return;
-				sessionsPrepared = true;
-				for (const manager of managers) {
-					try {
-						manager.markInterruptedAndStopAll({ signalProcesses: false });
-					} catch (cleanupError) {
-						failures.push(cleanupError);
-					}
-				}
-			};
-			try {
-				const stopped = await stopRuntimeOwnedProcessTrees({
-					getRootPids: () => [
-						...managers.flatMap((manager) => manager.getOwnedProcessRootPids()),
-						...(startupStructuredOwners?.getOwnedProcessRootPids() ?? []),
-					],
-					getRootVerifiers: () => managers.flatMap((manager) => manager.getOwnedProcessRootVerifiers()),
-					getRetainedEvidence: () => managers.flatMap((manager) => manager.getRetainedProcessTreeEvidence()),
-					hasPendingLaunches: () =>
-						(startupStructuredOwners?.hasPendingLaunches() ?? false) ||
-						managers.some((manager) => manager.hasPendingOwnedProcessLaunches()),
-					includeRuntimeChildren: true,
-					stopSessions: prepareStartupSessions,
-				});
-				startupProcessesConfirmed = stopped.status === "stopped";
-				if (!startupProcessesConfirmed)
-					failures.push(new Error("Startup-owned process shutdown remained unconfirmed."));
-			} catch (cleanupError) {
-				failures.push(cleanupError);
-			} finally {
-				prepareStartupSessions();
-			}
+			const stopped = await stopRuntimeOwnedProcessTrees({
+				getRootPids: () => [
+					...managers.flatMap((manager) => manager.getOwnedProcessRootPids()),
+					...(startupStructuredOwners?.getOwnedProcessRootPids() ?? []),
+				],
+				getRootVerifiers: () => managers.flatMap((manager) => manager.getOwnedProcessRootVerifiers()),
+				getRetainedEvidence: () => managers.flatMap((manager) => manager.getRetainedProcessTreeEvidence()),
+				hasPendingLaunches: () =>
+					(startupStructuredOwners?.hasPendingLaunches() ?? false) ||
+					managers.some((manager) => manager.hasPendingOwnedProcessLaunches()),
+				includeRuntimeChildren: true,
+				onUnconfirmed: (report) =>
+					deps.diagnostics.recordEvent(
+						"runtime.shutdown_processes_unconfirmed",
+						report,
+						{},
+						{ level: "warn", essential: true },
+					),
+				stopSessions,
+			});
+			startupProcessesConfirmed = stopped.status === "stopped";
+			return stopped;
+		};
+		const close = async () => {
+			const failures: unknown[] = [];
 			for (const dispose of startupCleanup.reverse()) {
 				try {
 					await dispose();
@@ -1713,35 +1699,24 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					failures.push(cleanupError);
 				}
 			}
-			try {
-				await deps.projectRegistry.waitForMaintenance?.();
-			} catch (cleanupError) {
-				failures.push(cleanupError);
-			}
-			return failures;
-		})();
-		let timeout: NodeJS.Timeout | undefined;
-		const failures = await Promise.race([
-			cleanup,
-			new Promise<unknown[]>((resolve) => {
-				timeout = setTimeout(
-					() => resolve([new Error("Runtime startup cleanup deadline exceeded.")]),
-					process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS : 7_000,
-				);
-			}),
-		]).catch((cleanupError: unknown) => [cleanupError]);
-		if (timeout) clearTimeout(timeout);
-		if (failures.length > 0) {
-			throw new RuntimeStartupCleanupError(
-				{
-					status: "incomplete",
-					safeToExit: false,
-					safeToReleaseOwnership: false,
-					reasons: ["quiescence_failed"],
-				},
-				new AggregateError([error, ...failures], "Runtime startup and cleanup failed."),
-			);
+			if (failures.length === 1) throw failures[0];
+			if (failures.length) throw new AggregateError(failures, "Runtime startup disposal failed.");
+		};
+		if (deps.registerStartupCleanup) {
+			deps.registerStartupCleanup({ prepare, stopOwnedProcesses, close });
+			throw error;
 		}
-		throw error;
+
+		// Direct callers still need bounded process and transport cleanup, but own their own writers.
+		return await rollbackRuntimeStartup(error, {
+			projectRegistry: deps.projectRegistry,
+			warn: deps.warn,
+			prepareForShutdown: prepare,
+			beforeProcessSnapshot: deps.beforeProcessSnapshot,
+			stopOwnedProcesses,
+			persistenceAlreadyStopped: true,
+			closeRuntimeServer: close,
+			closeWithoutProcessConfirmation: close,
+		});
 	}
 }

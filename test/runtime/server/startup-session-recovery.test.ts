@@ -15,6 +15,7 @@ import {
 	type TerminalSessionManager,
 } from "../../../src/terminal";
 import type { TaskSessionLaunchReadinessOutcome } from "../../../src/terminal/session-launch-readiness";
+import { TaskSessionStartCancelledError } from "../../../src/terminal/session-manager-types";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
 
 interface ManagerHarness {
@@ -87,18 +88,18 @@ function createManagerHarness(
 	});
 	const isStartupRecoveryCurrent = vi.fn((_taskId: string, expectedToken: string) => token === expectedToken);
 	const isTaskSessionLaunchActive = vi.fn(() => activeResults.shift() ?? true);
-	const completeStartupRecovery = vi.fn((_taskId: string, expectedToken: string) => {
-		if (token === expectedToken) {
-			token = null;
-		}
-	});
+	const releaseStartupRecovery = (_taskId: string, expectedToken: string) => {
+		if (token !== expectedToken) return false;
+		token = null;
+		return true;
+	};
+	const completeStartupRecovery = vi.fn(releaseStartupRecovery);
 	const finalizeStartupRecoveryFailure = vi.fn(
 		(
 			taskId: string,
 			expectedToken: string,
 			options: {
 				processStillRunning: boolean;
-				clearResumeSessionId: boolean;
 				warningMessage: string;
 				fallbackReviewState: StartupSessionRecoveryCandidate["fallbackReviewState"];
 			},
@@ -113,7 +114,6 @@ function createManagerHarness(
 				lastHookAt: options.fallbackReviewState?.lastHookAt ?? null,
 				latestHookActivity: options.fallbackReviewState?.latestHookActivity ?? null,
 				startupRecoveryRequired: false,
-				...(options.clearResumeSessionId ? { resumeSessionId: null } : {}),
 				warningMessage: options.warningMessage,
 			});
 		},
@@ -127,6 +127,7 @@ function createManagerHarness(
 	const stopTaskSessionForStartupRecovery = vi.fn(async () => stopResults.shift() ?? "stopped");
 	const manager = {
 		store,
+		releaseStartupRecovery,
 		beginStartupRecovery,
 		isStartupRecoveryCurrent,
 		isTaskSessionLaunchActive,
@@ -154,6 +155,7 @@ function createManagerHarness(
 function createCandidate(harness: ManagerHarness, taskId = "task-1"): StartupSessionRecoveryCandidate {
 	return {
 		scope: { projectId: "project-1", projectPath: "/tmp/project-1" },
+		taskCreatedAt: 1,
 		manager: harness.manager,
 		originalResumeSessionId: "resume-session-1",
 		semanticState: {
@@ -319,6 +321,24 @@ describe("StartupSessionRecoveryCoordinator", () => {
 			taskId: "task-1",
 		});
 		expect(launchTask).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not block the initial shutdown snapshot on provider readiness or stop a late mismatch", async () => {
+		const harness = createManagerHarness([]);
+		const readiness = createDeferred();
+		harness.waitForTaskSessionLaunch.mockImplementation(async () => {
+			await readiness.promise;
+			return readinessOutcome("identity_mismatch", "launch-1");
+		});
+		const coordinator = createCoordinator(async (prepared) => createStartedResult(prepared, "launch-1"));
+		const recovery = coordinator.enqueue(createCandidate(harness));
+		await vi.waitFor(() => expect(harness.waitForTaskSessionLaunch).toHaveBeenCalledOnce());
+		coordinator.close();
+		await coordinator.waitForLaunches();
+		readiness.resolve();
+		await expect(recovery).resolves.toMatchObject({ status: "cancelled" });
+		expect(harness.stopTaskSessionForStartupRecovery).not.toHaveBeenCalled();
+		expect(harness.completeStartupRecovery).not.toHaveBeenCalled();
 	});
 
 	it("does not count a queued recovery cancelled before its launch slot opens", async () => {
@@ -513,7 +533,7 @@ describe("StartupSessionRecoveryCoordinator", () => {
 		expect(summary?.warningMessage).toBeNull();
 	});
 
-	it("clears a stored target only after the bounded targeted resume exits non-zero", async () => {
+	it("retains the exact target even when both automatic attempts exit non-zero", async () => {
 		const harness = createManagerHarness(["exited", "exited"], ["stopped"], [false]);
 		let launch = 0;
 		const launchTask = vi.fn(async (candidate: PreparedTaskSessionStart) => {
@@ -531,10 +551,40 @@ describe("StartupSessionRecoveryCoordinator", () => {
 			state: "awaiting_review",
 			reviewReason: "error",
 			pid: null,
-			resumeSessionId: null,
-			warningMessage: expect.stringContaining("best-effort resume path"),
+			resumeSessionId: "resume-session-1",
+			startupRecoveryRequired: false,
+			warningMessage: expect.stringContaining("exited before the chat initialized"),
 		});
 		expect(launchTask.mock.calls[0]?.[0]).toBe(launchTask.mock.calls[1]?.[0]);
+	});
+
+	it("does not discard the exact target on a failed spawn after an earlier non-zero exit", async () => {
+		const harness = createManagerHarness(["exited"], [], [false]);
+		const launch = vi
+			.fn<(prepared: PreparedTaskSessionStart) => Promise<TaskSessionStartServiceResult>>()
+			.mockImplementationOnce(async (prepared) => createStartedResult(prepared, "launch-1"))
+			.mockRejectedValueOnce(new Error("spawn refused"));
+		await expect(createCoordinator(launch).enqueue(createCandidate(harness))).resolves.toMatchObject({
+			status: "exhausted",
+			attempts: 2,
+			reason: "launch_failed",
+		});
+		expect(harness.store.getSummary("task-1")?.resumeSessionId).toBe("resume-session-1");
+	});
+
+	it("releases a cancelled launch admission without retrying or acknowledging the handoff", async () => {
+		const harness = createManagerHarness([]);
+		const launch = vi.fn(async () => {
+			throw new TaskSessionStartCancelledError();
+		});
+		await expect(createCoordinator(launch).enqueue(createCandidate(harness))).resolves.toMatchObject({
+			status: "cancelled",
+			attempts: 1,
+		});
+		expect(launch).toHaveBeenCalledOnce();
+		expect(harness.completeStartupRecovery).not.toHaveBeenCalled();
+		expect(harness.finalizeStartupRecoveryFailure).not.toHaveBeenCalled();
+		expect(harness.manager.beginStartupRecovery("task-1", "new-token")).toBe(true);
 	});
 
 	it("does not launch another process when the failed PTY cannot stop safely", async () => {

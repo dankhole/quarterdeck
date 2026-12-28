@@ -10,7 +10,6 @@ import {
 	type IRuntimeHostIntegrations,
 	normalizeDiagnosticErrorClass,
 	type RuntimeCapabilities,
-	type RuntimeShutdownOutcome,
 	setRuntimeDiagnosticLogSink,
 } from "../core";
 import type { RuntimeProcessIdentity } from "../core/api/runtime-management";
@@ -52,9 +51,9 @@ import { ProjectStatePublicationScheduler } from "./project-state-publication-sc
 import type { RuntimeClientAccess } from "./runtime-client-access";
 import { type CreateRuntimeHostIntegrationsOptions, createRuntimeHostIntegrations } from "./runtime-host-integrations";
 import { loadRuntimeHostSimulation } from "./runtime-host-simulation";
-import { createRuntimeServer } from "./runtime-server";
+import { createRuntimeServer, type RuntimeServerStartupCleanup } from "./runtime-server";
 import { RuntimeSessionPersistence } from "./runtime-session-persistence";
-import { RuntimeStartupCleanupError } from "./runtime-startup-cleanup";
+import { RuntimeStartupCleanupError, rollbackRuntimeStartup } from "./runtime-startup-cleanup";
 import { assertPathIsDirectory, pathIsDirectory } from "./runtime-startup-paths";
 import { createRuntimeStateHub, type RuntimeStateHub } from "./runtime-state-hub";
 import { resolveInteractiveShellCommand } from "./shell";
@@ -81,6 +80,8 @@ export interface RuntimeBootstrapOptions {
 		"pickDirectory" | "openTarget" | "openProject"
 	>;
 	warn?: (message: string) => void;
+	/** Process-only retries still require the lease after the data writer has been fenced. */
+	ownershipCurrent?: () => boolean;
 	persistenceAllowed?: () => boolean;
 	clientAccess?: RuntimeClientAccess;
 	stopOwnedProcesses?: RuntimeShutdownCoordinatorDependencies["stopOwnedProcesses"];
@@ -89,8 +90,6 @@ export interface RuntimeBootstrapOptions {
 	beforeStartup?: () => Promise<void>;
 	/** Inspect or retire verified prior-owned processes before startup cleanup changes their evidence. */
 	beforeRecovery?: () => Promise<void>;
-	/** Called only once createRuntimeServer has bound its listener. */
-	onReady?: (runtime: RuntimeHandle) => void | Promise<void>;
 }
 
 export interface RuntimeHandle {
@@ -111,6 +110,7 @@ interface RuntimeBootstrapResources {
 	runtimeHub?: RuntimeStateHub;
 	runtimeSessionPersistence?: RuntimeSessionPersistence;
 	projectStatePublications?: ProjectStatePublicationScheduler;
+	serverCleanup?: RuntimeServerStartupCleanup;
 }
 
 async function runRuntimeStartupCleanup(warn: (message: string) => void): Promise<void> {
@@ -397,6 +397,8 @@ function ownedProcessShutdown(
 				.listManagedProjects()
 				.some(({ terminalManager }) => terminalManager.hasPendingOwnedProcessLaunches()),
 		includeRuntimeChildren: true,
+		onObservationTiming: (report) =>
+			diagnostics?.recordEvent("runtime.shutdown_process_timing", report, {}, { essential: true }),
 		onUnconfirmed: (report) =>
 			diagnostics?.recordEvent(
 				"runtime.shutdown_processes_unconfirmed",
@@ -410,6 +412,7 @@ function ownedProcessShutdown(
 async function createRuntimeServerHandle(
 	bootstrap: Awaited<ReturnType<typeof createRuntimeBootstrapState>>,
 	hostLaunch: RuntimeBootstrapOptions,
+	resources: RuntimeBootstrapResources,
 ): Promise<RuntimeHandle> {
 	const simulation = hostLaunch.simulationConfigPath
 		? await loadRuntimeHostSimulation(hostLaunch.simulationConfigPath)
@@ -427,6 +430,9 @@ async function createRuntimeServerHandle(
 		clientAccess: hostLaunch.clientAccess,
 		persistenceAllowed,
 		beforeProcessSnapshot: hostLaunch.beforeProcessSnapshot,
+		registerStartupCleanup: (cleanup) => {
+			resources.serverCleanup = cleanup;
+		},
 		projectRegistry: bootstrap.projectRegistry,
 		runtimeStateHub: bootstrap.runtimeHub,
 		runtimeSessionPersistence: bootstrap.runtimeSessionPersistence,
@@ -474,7 +480,11 @@ async function createRuntimeServerHandle(
 				projectRegistry: bootstrap.projectRegistry,
 				warn: bootstrap.warn,
 				closeRuntimeServer: close,
+				onPhaseTiming: (report) =>
+					bootstrap.diagnostics.recordEvent("runtime.shutdown_phase_timing", report, {}, { essential: true }),
 				persistenceAlreadyStopped: persistenceStopped,
+				processOnlyRetry: persistenceStopped,
+				ownershipCurrent: hostLaunch.ownershipCurrent,
 				finalizedPersistenceFailures: Array.from(finalizedPersistenceFailures),
 				stopPersistenceForShutdown: () => {
 					persistenceStopped = true;
@@ -571,8 +581,6 @@ export async function startRuntime(options: RuntimeBootstrapOptions): Promise<Ru
 	});
 	setRuntimeDiagnosticLogSink(diagnostics);
 	const resources: RuntimeBootstrapResources = {};
-	let runtime: RuntimeHandle | undefined;
-	let startupAgentCleanup: Promise<void> | undefined;
 	try {
 		diagnostics.registerSnapshotProvider({
 			name: "terminal_runtime",
@@ -596,7 +604,7 @@ export async function startRuntime(options: RuntimeBootstrapOptions): Promise<Ru
 
 		// Native node-pty loading happens only when a PTY is spawned. Keep this
 		// on-disk check before startup can prepare or recover any sessions.
-		startupAgentCleanup = options.beforeRecovery?.() ?? Promise.resolve();
+		const startupAgentCleanup = options.beforeRecovery?.() ?? Promise.resolve();
 		await startupAgentCleanup;
 		await runRuntimeStartupCleanup(warn);
 		const bootstrap = await createRuntimeBootstrapState(
@@ -607,77 +615,68 @@ export async function startRuntime(options: RuntimeBootstrapOptions): Promise<Ru
 			options.registerCwdProject ?? true,
 			resources,
 		);
-		runtime = await createRuntimeServerHandle(bootstrap, options);
-		await options.onReady?.(runtime);
-		return runtime;
+		return await createRuntimeServerHandle(bootstrap, options, resources);
 	} catch (error) {
 		stopPeriodicBackups();
-		await startupAgentCleanup?.catch(() => undefined);
-		let shutdownOutcome: RuntimeShutdownOutcome | undefined;
-		try {
-			if (runtime) {
-				const cleanup = await runtime.shutdown();
-				shutdownOutcome = await cleanup.completion;
-			} else if (resources.projectRegistry) {
-				const cleanup = await shutdownRuntimeServer({
-					projectRegistry: resources.projectRegistry,
-					warn,
-					stopPersistenceForShutdown: async () => {
-						const results = await Promise.allSettled([
-							resources.runtimeSessionPersistence?.stopForShutdown({
-								skipPersistence: options.persistenceAllowed?.() === false,
-							}),
-							resources.projectStatePublications?.close(),
-						]);
-						const failures = results.filter((result) => result.status === "rejected");
-						if (failures.length > 0)
-							throw new AggregateError(
-								failures.map((result) => result.reason),
-								"Partial runtime persistence shutdown failed.",
-							);
-					},
-					prepareForShutdown: async () => {
-						await Promise.all([waitForPendingBackups(), resources.projectRegistry?.waitForMaintenance?.()]);
-						await waitForPendingAgentAvailabilityProbes();
-					},
-					stopOwnedProcesses:
-						options.stopOwnedProcesses ?? ownedProcessShutdown(resources.projectRegistry, undefined, diagnostics),
-					beforeProcessSnapshot: options.beforeProcessSnapshot,
-					persistenceAllowed: options.persistenceAllowed,
-					closeRuntimeServer: async () => {
-						const closed = await Promise.allSettled([
-							resources.projectStatePublications?.close(),
-							resources.runtimeHub?.close(),
-						]);
-						const failures = closed.filter((result) => result.status === "rejected");
-						if (failures.length > 0) {
-							throw new AggregateError(
-								failures.map((result) => result.reason),
-								"Partial runtime cleanup failed.",
-							);
-						}
-					},
-				});
-				shutdownOutcome = await cleanup.completion;
-			} else {
+		const { projectRegistry, serverCleanup } = resources;
+		const close = async () => {
+			// The server's partial disposers guard process owners individually. Transports
+			// and diagnostics still need closing when the captured trees are unconfirmed.
+			const closed = await Promise.allSettled([serverCleanup?.close(), resources.runtimeHub?.close()]);
+			setAgentAvailabilityDiagnosticSink(null);
+			setRuntimeDiagnosticLogSink(null);
+			options.clientAccess?.clear();
+			await diagnostics.fail(error).catch(() => undefined);
+			const failures = closed.filter((result) => result.status === "rejected").map((result) => result.reason);
+			if (failures.length === 1) throw failures[0];
+			if (failures.length) throw new AggregateError(failures, "Partial runtime cleanup failed.");
+		};
+		if (!projectRegistry) {
+			try {
 				await waitForPendingBackups();
 				await waitForPendingAgentAvailabilityProbes();
 				options.beforeProcessSnapshot?.();
+			} catch (cleanupError) {
+				throw new RuntimeStartupCleanupError(
+					{
+						status: "incomplete",
+						safeToExit: false,
+						safeToReleaseOwnership: false,
+						reasons: ["quiescence_failed"],
+					},
+					new AggregateError([error, cleanupError], "Runtime startup and cleanup failed."),
+				);
+			} finally {
+				await close();
 			}
-		} catch {
-			shutdownOutcome = {
-				status: "incomplete",
-				safeToExit: false,
-				safeToReleaseOwnership: false,
-				reasons: ["quiescence_failed"],
-			};
+			throw error;
 		}
-		setAgentAvailabilityDiagnosticSink(null);
-		setRuntimeDiagnosticLogSink(null);
-		options.clientAccess?.clear();
-		await diagnostics.fail(error).catch(() => undefined);
-		if (error instanceof RuntimeStartupCleanupError) throw error;
-		if (shutdownOutcome?.status === "incomplete") throw new RuntimeStartupCleanupError(shutdownOutcome, error);
-		throw error;
+		return await rollbackRuntimeStartup(error, {
+			projectRegistry,
+			warn,
+			prepareForShutdown: async () => {
+				const prepared = await Promise.allSettled([
+					waitForPendingBackups(),
+					serverCleanup ? serverCleanup.prepare() : projectRegistry.waitForMaintenance?.(),
+				]);
+				if (!serverCleanup) await waitForPendingAgentAvailabilityProbes();
+				await resources.projectStatePublications?.close();
+				const failures = prepared.filter((result) => result.status === "rejected").map((result) => result.reason);
+				if (failures.length) throw new AggregateError(failures, "Partial runtime shutdown preparation failed.");
+			},
+			beforeProcessSnapshot: options.beforeProcessSnapshot,
+			stopOwnedProcesses:
+				serverCleanup?.stopOwnedProcesses ??
+				options.stopOwnedProcesses ??
+				ownedProcessShutdown(projectRegistry, undefined, diagnostics),
+			stopPersistenceForShutdown: async () => {
+				await resources.runtimeSessionPersistence?.stopForShutdown({
+					skipPersistence: options.persistenceAllowed?.() === false,
+				});
+			},
+			persistenceAllowed: options.persistenceAllowed,
+			closeRuntimeServer: close,
+			closeWithoutProcessConfirmation: close,
+		});
 	}
 }

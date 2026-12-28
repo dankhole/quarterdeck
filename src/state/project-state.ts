@@ -656,23 +656,40 @@ export async function saveProjectSessions(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	options: SaveProjectSessionsOptions = {},
 ): Promise<Record<string, RuntimeTaskSessionSummary>> {
-	const clearPendingWarnings = options.clearPendingWarnings ?? true;
-	const parsedPayload = parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema);
-	// Existing session writers need identity, not Git metadata. Shutdown writes
-	// must not spawn a probe after the owned process forest has been captured.
+	const parsed = parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema);
 	const context =
 		(await loadProjectScopeByRepoPath(await canonicalizeProjectInputPath(cwd))) ?? (await loadProjectContext(cwd));
-	return await withProjectStateLock(context.projectId, async () => {
-		await lockedFileSystem.writeJsonFileAtomic(getProjectSessionsPath(context.projectId), parsedPayload.sessions, {
+	return await writeProjectSessions(context.projectId, parsed.sessions, options);
+}
+
+/** Shutdown must not follow a moved or redirected folder, register a project, or launch Git. */
+export async function saveProjectSessionsById(
+	projectId: string,
+	sessions: Record<string, RuntimeTaskSessionSummary>,
+	options: SaveProjectSessionsOptions = {},
+): Promise<Record<string, RuntimeTaskSessionSummary>> {
+	const parsed = parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema);
+	const scope = await loadProjectScopeById(projectId);
+	if (!scope) throw new Error(`Unknown project ID: ${projectId}`);
+	return await writeProjectSessions(scope.projectId, parsed.sessions, options);
+}
+
+async function writeProjectSessions(
+	projectId: string,
+	sessions: Record<string, RuntimeTaskSessionSummary>,
+	options: SaveProjectSessionsOptions,
+): Promise<Record<string, RuntimeTaskSessionSummary>> {
+	return await withProjectStateLock(projectId, async () => {
+		await lockedFileSystem.writeJsonFileAtomic(getProjectSessionsPath(projectId), sessions, {
 			lock: null,
 			compact: true,
 		});
 
-		if (clearPendingWarnings) {
-			pendingSessionsWarningByProjectId.delete(context.projectId);
+		if (options.clearPendingWarnings ?? true) {
+			pendingSessionsWarningByProjectId.delete(projectId);
 		}
 
-		return parsedPayload.sessions;
+		return sessions;
 	});
 }
 

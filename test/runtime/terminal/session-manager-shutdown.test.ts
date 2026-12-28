@@ -253,6 +253,35 @@ describe("markInterruptedAndStopAll", () => {
 		},
 	);
 
+	it("does not turn a previously stopped PTY awaiting exit into an open chat at shutdown", async () => {
+		let session: ReturnType<typeof createMockPtySession> | undefined;
+		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {
+			session = createMockPtySession(111, request);
+			return session;
+		});
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		await manager.startTaskSession({
+			taskId: "task-1",
+			agentId: "codex",
+			binary: "codex",
+			args: [],
+			cwd: "/tmp/task-1",
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "exact-resume",
+			awaitReview: true,
+		});
+		manager.stopTaskSession("task-1");
+		manager.markInterruptedAndStopAll({ signalProcesses: false });
+		session?.triggerExit(1);
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "interrupted",
+			pid: null,
+			resumeSessionId: "exact-resume",
+			startupRecoveryRequired: false,
+		});
+	});
+
 	it("suppresses a synchronous shutdown exit before it can restart and erase the captured session id", async () => {
 		const spawnedSessions: Array<ReturnType<typeof createMockPtySession>> = [];
 		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {

@@ -74,6 +74,30 @@ describe("native quit and runtime restart lease", () => {
 		expect(options.stop).not.toHaveBeenCalled();
 		expect(options.confirmUnconfirmedExit).not.toHaveBeenCalled();
 	});
+	it.each(["quit", "restart", "update"] as const)(
+		"handles an admission refusal arriving during %s without force or replacement",
+		async (reason) => {
+			let refused = false;
+			const { owner, options } = fixture({
+				cleanupState: () => (refused ? "recovery_refused" : "not_started"),
+				needsFrontendPreflight: () => false,
+				stop: async () => {
+					refused = true;
+					return {
+						status: "incomplete",
+						safeToExit: false,
+						safeToReleaseOwnership: false,
+						reasons: ["processes_unconfirmed"],
+					};
+				},
+			});
+			const commit = vi.fn(async () => undefined);
+			expect(await owner.request(reason, commit)).toEqual({ kind: reason === "quit" ? "clean" : "cancelled" });
+			expect(options.confirmUnconfirmedExit).not.toHaveBeenCalled();
+			if (reason === "quit") expect(options.inform).not.toHaveBeenCalled();
+			expect(commit).not.toHaveBeenCalled();
+		},
+	);
 	it.each(["restart", "update"] as const)("a refused startup never authorizes %s", async (reason) => {
 		const { owner, options } = fixture({ cleanupState: () => "recovery_refused" });
 		const commit = vi.fn(async () => undefined);
@@ -111,7 +135,8 @@ describe("native quit and runtime restart lease", () => {
 		"never treats a bounded shutdown timeout as settled persistence for %s",
 		async (reason) => {
 			const { owner, options } = fixture({
-				canForceQuit: () => false,
+				// Late proof for an expired waiter must not change what this request authorizes.
+				canForceQuit: () => true,
 				stop: async () => ({
 					status: "incomplete",
 					safeToExit: false,

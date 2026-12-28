@@ -5,10 +5,17 @@ import { type FakeInvocationReceipt, FakeInvocationReceiptSchema } from "./fake-
 
 export type DesktopFakeLaunchEvidence = NonNullable<ReturnType<typeof projectDesktopFakeReadiness>>;
 
-function assertReceiptMatchesLaunch(launch: DesktopFakeLaunchEvidence, receipt: FakeInvocationReceipt): void {
+// A held Codex resume can prove process custody, never completed native readiness.
+export type HeldCodexLaunch = Omit<DesktopFakeLaunchEvidence, "hook"> & { hook: null };
+
+function assertReceiptMatchesLaunch(
+	launch: DesktopFakeLaunchEvidence | HeldCodexLaunch,
+	receipt: FakeInvocationReceipt,
+): void {
 	FakeInvocationReceiptSchema.parse(receipt);
 	if (
-		receipt.provider !== (launch.hook.hookEventName === "session_meta" ? "pi" : "codex") ||
+		Boolean(receipt.heldBeforeSessionStart) !== (launch.hook === null) ||
+		receipt.provider !== (launch.hook?.hookEventName === "session_meta" ? "pi" : "codex") ||
 		receipt.taskId !== launch.taskId ||
 		receipt.sessionInstanceId !== launch.sessionInstanceId ||
 		receipt.providerSessionId !== launch.providerSessionId ||
@@ -19,7 +26,7 @@ function assertReceiptMatchesLaunch(launch: DesktopFakeLaunchEvidence, receipt: 
 
 /** TSX may retain a PTY launcher parent; the receipt belongs to its exact live worker subtree. */
 export function assertDesktopFakeInvocationOwnership(options: {
-	launch: DesktopFakeLaunchEvidence;
+	launch: DesktopFakeLaunchEvidence | HeldCodexLaunch;
 	receipt: FakeInvocationReceipt;
 	helper: DesktopLabProcess;
 	processes: DesktopLabProcess[];

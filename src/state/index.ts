@@ -51,6 +51,7 @@ export {
 	removeProjectStateFiles,
 	type SaveProjectSessionsOptions,
 	saveProjectSessions,
+	saveProjectSessionsById,
 	saveProjectState,
 	updateProjectOrder,
 } from "./project-state";

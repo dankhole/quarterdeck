@@ -10,7 +10,7 @@ import { readBuildManifest } from "../../scripts/build-manifest.mjs";
 import { verifyAppSignature } from "./app-signature.mjs";
 import { readPairedBuildIdentity } from "./build-identity.mjs";
 import { sha256File } from "./checksums.mjs";
-import { desktopResourcePathsForPlatform } from "./desktop-resource-paths.mjs";
+import { desktopResourcePathsForPlatform, WINDOWS_ADMISSION_ISOLATION_PATH } from "./desktop-resource-paths.mjs";
 import { startPackagingTimer } from "./packaging-timing.mjs";
 import { requireNativeDesktopTarget } from "./paths.mjs";
 import { run } from "./process.mjs";
@@ -399,6 +399,7 @@ export async function inspectVerifiedApp(appPath, options) {
 			"host/Quarterdeck.exe",
 			"host/resources/runtime/bin/node.exe",
 			"host/resources/runtime/installation-admission.exe",
+			`host/resources/${WINDOWS_ADMISSION_ISOLATION_PATH}`,
 		]) {
 			const path = join(appPath, binary);
 			const info = await lstat(path);

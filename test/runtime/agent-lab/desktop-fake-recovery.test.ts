@@ -30,12 +30,14 @@ const beforeReceipt: FakeInvocationReceipt = {
 	providerSessionId: "agent-lab-task",
 	resumeKind: "fresh",
 	requestedSessionId: null,
+	promptPresent: true,
 	historyPresent: true,
 };
 const afterReceipt: FakeInvocationReceipt = {
 	...beforeReceipt,
 	sessionInstanceId: "new-launch",
 	pid: 101,
+	promptPresent: false,
 	resumeKind: "targeted",
 	requestedSessionId: "agent-lab-task",
 };
@@ -48,6 +50,7 @@ describe("packaged fake exact-session recovery evidence", () => {
 		{ resumeKind: "fresh" as const, requestedSessionId: null },
 		{ resumeKind: "continue" as const, requestedSessionId: null },
 		{ historyPresent: false },
+		{ heldBeforeSessionStart: true as const },
 		{ taskId: "another-task" },
 		{ sessionInstanceId: "another-launch" },
 		{ providerSessionId: "another-conversation", requestedSessionId: "another-conversation" },
@@ -80,6 +83,17 @@ describe("packaged fake exact-session recovery evidence", () => {
 	const helper: DesktopLabProcess = { pid: 99, parentPid: 98, startedAt: "helper birth", command: "helper" };
 	const pty: DesktopLabProcess = { pid: 100, parentPid: 99, startedAt: "pty birth", command: "tsx CLI" };
 	const worker: DesktopLabProcess = { pid: 102, parentPid: 100, startedAt: "worker birth", command: "fake worker" };
+	it("admits an exact held resume for custody only, never as a ready chat", () => {
+		const launch = { ...after, pid: pty.pid, hook: null };
+		const receipt = { ...afterReceipt, pid: worker.pid, heldBeforeSessionStart: true as const };
+		const evidence = { launch, receipt, helper, processes: [helper, pty, worker] };
+		expect(assertDesktopFakeInvocationOwnership(evidence)).toEqual({ pty, worker });
+		expect(() => assertDesktopFakeInvocationOwnership({ ...evidence, receipt: afterReceipt })).toThrow();
+		expect(() => assertDesktopFakeInvocationOwnership({ ...evidence, launch: after })).toThrow();
+		expect(() =>
+			assertDesktopFakeInvocationOwnership({ ...evidence, receipt: { ...receipt, provider: "pi" } }),
+		).toThrow();
+	});
 	it.each([100, 102])("proves a same-root or TSX-descendant receipt PID %s", (pid) => {
 		const proof = assertDesktopFakeInvocationOwnership({
 			launch: before,

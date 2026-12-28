@@ -42,6 +42,12 @@ describe("recorded npm package slot", () => {
 			}),
 		).resolves.toBeUndefined();
 	});
+	it("does not trust a recorded npm kind for a linked slot with identical bytes", async () => {
+		const { dependencies } = await createInstallerDependencies(root);
+		await expect(validateDesktopInstallationOwner({ ...dependencies.owner, kind: "npm" })).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+	});
 	// Invoking-prefix discovery here models the POSIX global npm bin/lib layout.
 	it.skipIf(process.platform === "win32")(
 		"uses the exact invoking prefix rather than npm or npm_config_prefix from another toolchain",

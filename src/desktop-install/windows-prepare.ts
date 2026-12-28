@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { WINDOWS_ADMISSION_ISOLATION_PATH } from "../../desktop/scripts/desktop-resource-paths.mjs";
 import type { DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
 import { desktopBuildsMatch } from "../shared/desktop-installation-contract.js";
 import { DesktopInstallationError } from "./errors.js";
@@ -57,6 +58,11 @@ export async function prepareWindowsDesktopInstallation(
 			arch,
 			await resolveDesktopReleaseDistribution(owner, "win32"),
 		);
+		if (!release.checksums[WINDOWS_ADMISSION_ISOLATION_PATH])
+			throw new DesktopInstallationError(
+				"invalid_artifact",
+				"The Windows release manifest lacks the admission isolation module checksum.",
+			);
 		const name = desktopContainerName(options.version, arch, "win32");
 		const artifact = release.artifacts.find((entry) => entry.path === name);
 		if (!artifact) throw new DesktopInstallationError("invalid_artifact", "The matching Windows ZIP is missing.");
@@ -85,6 +91,11 @@ export async function prepareWindowsDesktopInstallation(
 	const copy = await timeWindowsDesktopPhase("verify staged bytes", () =>
 		inspectWindowsDesktopApp(stagedApp, options.version, arch, release),
 	);
+	if (!copy.admissionIsolationSha256)
+		throw new DesktopInstallationError(
+			"invalid_artifact",
+			"The Windows candidate lacks the admission isolation module. Build a fresh matching app.",
+		);
 	if (sourceTree && sourceTree !== copy.appTreeSha256)
 		throw new DesktopInstallationError(
 			"invalid_artifact",
@@ -122,7 +133,9 @@ export async function prepareWindowsDesktopInstallation(
 		appAsarSha256: copy.appAsarSha256,
 		appTreeSha256: copy.appTreeSha256,
 		windowsAppFingerprint,
-		windowsLauncherSha256: windowsAppFingerprint ? copy.launcherSha256 : undefined,
+		windowsLauncherSha256: copy.launcherSha256,
+		// Older update workers parse release receipts strictly. Release hashes live in the pinned manifest.
+		...(release ? {} : { windowsAdmissionIsolationSha256: copy.admissionIsolationSha256 }),
 		desktopLaunchProtocolVersion,
 		updatesEnabled: false,
 		owner,

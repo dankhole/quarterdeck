@@ -228,6 +228,7 @@ export class SessionLifecycleController {
 		if (entry.pendingSessionStart) {
 			throw new Error("The previous task launch has not exited yet. Wait a moment and try again.");
 		}
+		if (request.startupRecoveryShutdown?.aborted) throw new TaskSessionStartCancelledError();
 		const startupRecoveryToken = request.startupRecoveryToken?.trim() || null;
 		if (startupRecoveryToken && entry.pendingStartupRecoveryToken !== startupRecoveryToken) {
 			throw new Error("Startup recovery was cancelled before the task session could start.");
@@ -238,6 +239,7 @@ export class SessionLifecycleController {
 		}
 		const restartRequest = cloneStartTaskSessionRequest(request);
 		restartRequest.startupRecoveryToken = undefined;
+		restartRequest.startupRecoveryShutdown = undefined;
 		restartRequest.resumeSemanticState = undefined;
 		restartRequest.startupRecoverySemanticStateUncertain = undefined;
 		restartRequest.startupRecoveryWarningMessage = undefined;
@@ -304,7 +306,11 @@ export class SessionLifecycleController {
 			ensureEntry: (id) => this.store.ensureEntry(id),
 			onOutput: (e, taskId, chunk) => this.onTaskOutput(e, taskId, chunk),
 			onExit: (req, event, session) => this.handleTaskSessionExit(req, event, session),
-			isLaunchAllowed: () => !this.shuttingDown && this.lifecycleGeneration === lifecycleGeneration,
+			isLaunchAllowed: () =>
+				!this.shuttingDown &&
+				this.lifecycleGeneration === lifecycleGeneration &&
+				!request.startupRecoveryShutdown?.aborted &&
+				(!startupRecoveryToken || entry.pendingStartupRecoveryToken === startupRecoveryToken),
 		});
 		this.transitions.trackInitialWorkConfirmation(entry, spawned.sessionInstanceId);
 		return {
@@ -649,10 +655,8 @@ export class SessionLifecycleController {
 				hasEntry: Boolean(entry),
 			});
 			return {
-				summary:
-					entry?.restartRequest?.kind === "shell"
-						? this.stopTaskSession(taskId, options)
-						: this.store.getSummary(taskId),
+				// A queued startup resume owns a token even before a PTY exists.
+				summary: this.stopTaskSession(taskId, options),
 				requestedSessionInstanceId: requestedSessionInstanceId ?? null,
 				didExit: true,
 				outcome: "not_running",
@@ -715,6 +719,7 @@ export class SessionLifecycleController {
 		// the shutdown coordinator boundary.
 		const activeTaskIds: string[] = [];
 		const forceInterruptedTaskIds = new Set<string>();
+		const stoppingTaskIds = new Set<string>();
 		const activeEntries: Array<{
 			entry: ProcessEntry;
 			active: NonNullable<ProcessEntry["active"]>;
@@ -723,6 +728,14 @@ export class SessionLifecycleController {
 			entry.pendingStartupRecoveryToken = null;
 			markTaskSessionLaunchCancelled(entry.launchMonitor);
 			if (!entry.active) {
+				if (entry.pendingTaskPty) {
+					// Cancelled handoffs own a native root but never superseded the saved chat.
+					entry.pendingTaskPty.session.stop({
+						interrupted: true,
+						...(options?.signalProcesses === false ? { signalProcess: false } : {}),
+					});
+					continue;
+				}
 				if (entry.workspaceProcessStop) {
 					if (options?.signalProcesses !== false) {
 						void this.stopWorkspaceProcesses(
@@ -747,6 +760,8 @@ export class SessionLifecycleController {
 				continue;
 			}
 			activeTaskIds.push(entry.taskId);
+			// A prior explicit stop can still be awaiting its PTY exit callback.
+			if (entry.active.session.wasInterrupted()) stoppingTaskIds.add(entry.taskId);
 			// Shutdown is a terminal lifecycle boundary. Establish it before
 			// signalling the PTY because node-pty may report exit immediately;
 			// otherwise the exit path can classify a running task as a crash and
@@ -755,7 +770,7 @@ export class SessionLifecycleController {
 			activeEntries.push({ entry, active: entry.active });
 		}
 
-		const interrupted = this.store.markAllInterrupted(activeTaskIds, { forceInterruptedTaskIds });
+		const interrupted = this.store.markAllInterrupted(activeTaskIds, { forceInterruptedTaskIds, stoppingTaskIds });
 		for (const { entry, active } of activeEntries) {
 			// A coincident natural exit may already have finalized this exact PTY.
 			if (entry.active !== active) {

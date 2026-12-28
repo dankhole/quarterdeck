@@ -8,7 +8,7 @@ import { createTestTaskSessionSummary } from "../utilities/task-session-factory"
 
 vi.mock("../../src/state/project-state.js", () => ({
 	loadSavedProjectStateById: vi.fn(),
-	saveProjectSessions: vi.fn(),
+	saveProjectSessionsById: vi.fn(),
 	listProjectIndexEntries: vi.fn().mockResolvedValue([]),
 }));
 
@@ -19,7 +19,7 @@ vi.mock("../../src/terminal/orphan-cleanup.js", () => ({
 import {
 	listProjectIndexEntries,
 	loadSavedProjectStateById as loadProjectState,
-	saveProjectSessions,
+	saveProjectSessionsById,
 } from "../../src/state/project-state.js";
 import { killOrphanedAgentProcesses } from "../../src/terminal/orphan-cleanup.js";
 
@@ -74,8 +74,17 @@ function createTerminalManagerStub(
 describe("shutdown coordinator timeout", () => {
 	beforeEach(() => {
 		vi.mocked(listProjectIndexEntries).mockReset().mockResolvedValue([]);
-		vi.mocked(loadProjectState).mockReset();
-		vi.mocked(saveProjectSessions)
+		vi.mocked(loadProjectState)
+			.mockReset()
+			.mockResolvedValue({
+				repoPath: "/synthetic/project",
+				statePath: "/synthetic/state",
+				git: { currentBranch: null, defaultBranch: null, branches: [] },
+				board: createBoard([]),
+				sessions: {},
+				revision: 0,
+			});
+		vi.mocked(saveProjectSessionsById)
 			.mockReset()
 			.mockResolvedValue({} as never);
 		vi.mocked(killOrphanedAgentProcesses).mockResolvedValue(0);
@@ -239,7 +248,7 @@ describe("shutdown coordinator timeout", () => {
 		);
 		const deps = {
 			projectRegistry: {
-				listManagedProjects: () => [{ projectId: "project", projectPath, terminalManager }],
+				listManagedProjects: () => [{ projectId: "project", projectPath: null, terminalManager }],
 			},
 			warn: vi.fn(),
 			cleanupTimeoutMs: 10,
@@ -258,10 +267,10 @@ describe("shutdown coordinator timeout", () => {
 		expect(report.outcome).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
 		expect(stopPersistenceForShutdown).toHaveBeenCalledOnce();
 		expect(loadProjectState).not.toHaveBeenCalled();
-		expect(saveProjectSessions).not.toHaveBeenCalled();
+		expect(saveProjectSessionsById).not.toHaveBeenCalled();
 		releaseWriter();
 		expect(await report.completion).toMatchObject({ status: "incomplete", reasons: ["processes_unconfirmed"] });
-		expect(saveProjectSessions).toHaveBeenCalledOnce();
+		expect(saveProjectSessionsById).toHaveBeenCalledExactlyOnceWith("project", expect.any(Object));
 		expect(deps.closeRuntimeServer).not.toHaveBeenCalled();
 		const retry = await shutdownRuntimeServer({
 			...deps,
@@ -272,7 +281,7 @@ describe("shutdown coordinator timeout", () => {
 		expect(deps.closeRuntimeServer).toHaveBeenCalledOnce();
 		expect(stopPersistenceForShutdown).toHaveBeenCalledOnce();
 		expect(loadProjectState).toHaveBeenCalledOnce();
-		expect(saveProjectSessions).toHaveBeenCalledOnce();
+		expect(saveProjectSessionsById).toHaveBeenCalledOnce();
 	});
 
 	it("does not dispose runtime owners after unconfirmed process cleanup", async () => {
@@ -340,7 +349,7 @@ describe("shutdown coordinator timeout", () => {
 		vi.useFakeTimers();
 
 		const mockLoadProjectState = vi.mocked(loadProjectState);
-		const mockSaveProjectSessions = vi.mocked(saveProjectSessions);
+		const mockSaveProjectSessions = vi.mocked(saveProjectSessionsById);
 
 		const board = createBoard(["task-1"]);
 		mockLoadProjectState.mockResolvedValue({
@@ -351,7 +360,7 @@ describe("shutdown coordinator timeout", () => {
 			sessions: {},
 			revision: 1,
 		});
-		let resolveWrite!: (state: Awaited<ReturnType<typeof saveProjectSessions>>) => void;
+		let resolveWrite!: (state: Awaited<ReturnType<typeof saveProjectSessionsById>>) => void;
 		mockSaveProjectSessions.mockReturnValue(
 			new Promise((resolve) => {
 				resolveWrite = resolve;
@@ -448,7 +457,7 @@ describe("shutdown coordinator timeout", () => {
 
 		expect(closeRuntimeServer).toHaveBeenCalledTimes(1);
 		expect(warn).toHaveBeenCalledWith(expect.stringContaining("timed out"));
-		expect(saveProjectSessions).not.toHaveBeenCalled();
+		expect(saveProjectSessionsById).not.toHaveBeenCalled();
 		expect(loadProjectState).not.toHaveBeenCalled();
 		expect(listProjectIndexEntries).not.toHaveBeenCalled();
 	});
@@ -479,7 +488,7 @@ describe("shutdown coordinator timeout", () => {
 		expect(closeRuntimeServer).toHaveBeenCalledTimes(1);
 		expect(loadProjectState).not.toHaveBeenCalled();
 		expect(listProjectIndexEntries).not.toHaveBeenCalled();
-		expect(saveProjectSessions).not.toHaveBeenCalled();
+		expect(saveProjectSessionsById).not.toHaveBeenCalled();
 		expect(killOrphanedAgentProcesses).not.toHaveBeenCalled();
 	});
 
@@ -518,7 +527,7 @@ describe("shutdown coordinator timeout", () => {
 
 	it("completes normally when cleanup finishes within timeout", async () => {
 		const mockLoadProjectState = vi.mocked(loadProjectState);
-		const mockSaveProjectSessions = vi.mocked(saveProjectSessions);
+		const mockSaveProjectSessions = vi.mocked(saveProjectSessionsById);
 
 		const board = createBoard(["task-1"]);
 		mockLoadProjectState.mockResolvedValue({
@@ -572,8 +581,8 @@ describe("shutdown coordinator timeout", () => {
 		vi.mocked(listProjectIndexEntries).mockResolvedValue([
 			{ projectId: "second-project", repoPath: "/tmp/second-project" } as never,
 		]);
-		let resolveWrite!: (state: Awaited<ReturnType<typeof saveProjectSessions>>) => void;
-		vi.mocked(saveProjectSessions)
+		let resolveWrite!: (state: Awaited<ReturnType<typeof saveProjectSessionsById>>) => void;
+		vi.mocked(saveProjectSessionsById)
 			.mockRejectedValueOnce(new Error("disk failure"))
 			.mockReturnValueOnce(
 				new Promise((resolve) => {

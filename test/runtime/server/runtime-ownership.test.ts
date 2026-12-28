@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ import {
 	readRuntimeProcessIdentity,
 } from "../../../src/server/runtime-process-identity.js";
 
+vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../src/server/runtime-process-identity.js", () => ({
 	readRuntimeProcessIdentity: vi.fn(),
 	readRuntimeHostIdentity: vi.fn(),
@@ -112,24 +114,137 @@ describe("runtime lifetime ownership", () => {
 		expect((await acquire()).isCurrent()).toBe(true);
 	});
 
-	it("permanently fences and preserves the same failed release outcome after a publication fault", async () => {
-		const lease = await acquire();
+	it("shares each release attempt and retries publication without reopening the lease", async () => {
+		const lost = vi.fn();
+		const lease = await acquire(directory, lost);
+		const token = lease.getDescriptor()?.managementToken;
 		const releasedDirectory = join(directory, "runtime-ownership", "released");
 		const firstRelease = lease.release();
-		// Release fences synchronously, then yields while draining descriptor
-		// persistence. Break only the synthetic destination before publication.
-		rmSync(releasedDirectory, { recursive: true });
-		writeFileSync(releasedDirectory, "synthetic publication fault");
-		const publicationErrorCode = process.platform === "win32" ? "ENOENT" : "ENOTDIR";
-		await expect(firstRelease).rejects.toMatchObject({ code: publicationErrorCode });
+		expect(lease.release()).toBe(firstRelease);
 		expect(lease.isCurrent()).toBe(false);
-		expect(() => lease.assertCurrent()).toThrow("no longer owns");
-		await rm(releasedDirectory);
+		// Release fences synchronously, then yields to drain descriptor persistence.
+		rmSync(releasedDirectory, { recursive: true });
+		await expect(firstRelease).rejects.toMatchObject({ code: "ENOENT" });
 		await mkdir(releasedDirectory);
-		const secondRelease = lease.release();
-		expect(secondRelease).toBe(firstRelease);
-		await expect(secondRelease).rejects.toMatchObject({ code: publicationErrorCode });
-		await expect(stat(join(releasedDirectory, `${lease.generation}.json`))).rejects.toMatchObject({ code: "ENOENT" });
+		expect(lease.isCurrent()).toBe(false);
+		expect(lease.verifyManagementToken(token, lease.generation)).toBe(false);
+		expect(() => lease.markProcessCustodyDirty()).toThrow("no longer owns");
+		await expect(lease.markStopping()).rejects.toMatchObject({ code: "ownership_lost" });
+		await expect(
+			acquireRuntimeOwnership({ stateHome: directory, quarterdeckVersion: "other" }),
+		).resolves.toMatchObject({
+			kind: "occupied",
+			owner: { released: false, claim: lease.getClaim() },
+		});
+		const retry = lease.release();
+		expect(retry).not.toBe(firstRelease);
+		expect(lease.release()).toBe(retry);
+		expect(lease.isCurrent()).toBe(false);
+		await retry;
+		expect(lease.release()).toBe(retry);
+		expect(await discoverRuntimeOwner(directory)).toMatchObject({ released: true, claim: lease.getClaim() });
+		expect(lost).not.toHaveBeenCalled();
+	});
+
+	it("rechecks ownership immediately before linking even if a successor arrives during retry staging", async () => {
+		const lost = vi.fn();
+		const lease = await acquire(directory, lost);
+		vi.mocked(open).mockRejectedValueOnce(new Error("temporary publication fault"));
+		await expect(lease.release()).rejects.toThrow("temporary publication fault");
+		vi.mocked(inspectRuntimeProcess).mockResolvedValue("dead");
+		vi.mocked(open).mockImplementationOnce(async (...args) => {
+			await acquire();
+			return open(...args);
+		});
+		await expect(lease.release()).rejects.toMatchObject({ code: "ownership_lost" });
+		await expect(lease.release()).rejects.toMatchObject({ code: "ownership_lost" });
+		expect(lost).toHaveBeenCalledOnce();
+		expect(leases[1]?.isCurrent()).toBe(true);
+		const marker = join(directory, "runtime-ownership", "released", `${lease.generation}.json`);
+		await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it.each(["in-place change", "replacement"])("rejects a claim %s before retry", async (change) => {
+		const lease = await acquire();
+		vi.mocked(open).mockRejectedValueOnce(new Error("temporary publication fault"));
+		await expect(lease.release()).rejects.toThrow("temporary publication fault");
+		const root = join(directory, "runtime-ownership");
+		const claim = join(root, "first-owner.json");
+		if (change === "replacement") {
+			const saved = join(directory, "saved-claim");
+			await rename(claim, saved);
+			await writeFile(claim, await readFile(saved));
+		} else {
+			await writeFile(claim, JSON.stringify({ ...lease.getClaim(), generation: randomUUID() }));
+		}
+		await expect(lease.release()).rejects.toMatchObject({ code: "ownership_lost" });
+		await expect(stat(join(root, "released", `${lease.generation}.json`))).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("does not release a claim that became unreachable between attempts", async () => {
+		const first = await acquire();
+		await first.release();
+		const middle = await acquire();
+		await middle.release();
+		const lease = await acquire();
+		vi.mocked(open).mockRejectedValueOnce(new Error("temporary publication fault"));
+		await expect(lease.release()).rejects.toThrow("temporary publication fault");
+		const root = join(directory, "runtime-ownership");
+		await rm(join(root, "successors", `${first.generation}.json`));
+		await expect(lease.release()).rejects.toMatchObject({ code: "invalid_claim" });
+		await expect(stat(join(root, "released", `${lease.generation}.json`))).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("never accepts a colliding release marker, even a copy of the claim", async () => {
+		const lease = await acquire();
+		const marker = join(directory, "runtime-ownership", "released", `${lease.generation}.json`);
+		const release = lease.release();
+		writeFileSync(marker, "corrupt");
+		await expect(release).rejects.toMatchObject({ code: "invalid_claim" });
+		expect(await readFile(marker, "utf8")).toBe("corrupt");
+		await writeFile(marker, `${JSON.stringify(lease.getClaim())}\n`);
+		await expect(lease.release()).rejects.toMatchObject({ code: "invalid_claim" });
+	});
+
+	it.skipIf(process.platform === "win32")("retries directory sync after a visible link", async () => {
+		const lease = await acquire();
+		const failure = new Error("directory sync unavailable");
+		vi.mocked(open).mockImplementationOnce((...args) => {
+			const staged = open(...args);
+			vi.mocked(open).mockRejectedValueOnce(failure);
+			return staged;
+		});
+		await expect(lease.release()).rejects.toBe(failure);
+		expect(await discoverRuntimeOwner(directory)).toMatchObject({ released: true });
+		vi.mocked(open).mockRejectedValueOnce(failure);
+		await expect(lease.release()).rejects.toBe(failure);
+		await lease.release();
+		expect(open).toHaveBeenLastCalledWith(join(lease.canonicalStateHome, "runtime-ownership", "released"), "r");
+	});
+
+	it("can finish confirming only its own interrupted link after a successor takes over", async () => {
+		const lost = vi.fn();
+		const lease = await acquire(directory, lost);
+		const marker = join(directory, "runtime-ownership", "released", `${lease.generation}.json`);
+		const saved = join(directory, "saved-release");
+		// Interrupt verification after the hard link, including on Windows where
+		// there is no directory fsync. The retry must not recreate the link.
+		vi.mocked(unlink).mockImplementationOnce(async (temporary) => {
+			await unlink(temporary);
+			await rename(marker, saved);
+		});
+		await expect(lease.release()).rejects.toMatchObject({ code: "ENOENT" });
+		await expect(lease.release()).rejects.toMatchObject({ code: "ENOENT" });
+		await writeFile(marker, await readFile(saved));
+		await expect(lease.release()).rejects.toMatchObject({ code: "invalid_claim" });
+		await rm(marker);
+		await rename(saved, marker);
+		const successor = await acquire();
+		await lease.release();
+		expect(lease.isCurrent()).toBe(false);
+		expect(successor.isCurrent()).toBe(true);
+		expect(lost).not.toHaveBeenCalled();
+		expect(await discoverRuntimeOwner(directory)).toMatchObject({ released: false, claim: successor.getClaim() });
 	});
 
 	it("walks a multi-generation history before admission", async () => {
@@ -449,5 +564,3 @@ describe("runtime lifetime ownership", () => {
 		);
 	});
 });
-
-import { randomUUID } from "node:crypto";

@@ -1,10 +1,28 @@
 import { type SpawnOptions, spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeDesktopEnvironmentPreferences } from "../src/environment-preferences.js";
 import { resolveDesktopRuntimeEnvironment } from "../src/runtime-environment.js";
+
+// Preferences use host path defaults even when the launch resolver is simulating macOS.
+// Keep the real Windows temp directory for disk I/O, but use POSIX executable paths.
+vi.mock("node:path", async (importOriginal) => {
+	const native = await importOriginal<typeof path>();
+	return { ...native, join: native.posix.join, normalize: native.posix.normalize, delimiter: native.posix.delimiter };
+});
+const { join } = path.posix;
+
+async function resolveOnMac(options: Parameters<typeof resolveDesktopRuntimeEnvironment>[0]) {
+	// Scope the platform override to composition: preference writes need native fsync semantics.
+	vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+	try {
+		return await resolveDesktopRuntimeEnvironment(options);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+}
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -12,11 +30,13 @@ afterEach(async () => {
 });
 
 async function fixture() {
-	const root = await mkdtemp(join(tmpdir(), "quarterdeck-runtime-environment-"));
-	roots.push(root);
+	const diskRoot = await mkdtemp(join(tmpdir(), "quarterdeck-runtime-environment-"));
+	roots.push(diskRoot);
+	const windows = process.platform === "win32";
+	const root = windows ? "/synthetic" : diskRoot;
 	const home = join(root, "home with spaces");
 	const discovered = join(home, ".local", "bin");
-	await mkdir(discovered, { recursive: true });
+	if (!windows) await mkdir(discovered, { recursive: true });
 	const nodePath = join(root, "bundled", "bin", "node");
 	const getLoginShell = vi.fn(() => "/bin/zsh");
 	const spawnCapture = vi.fn(() => {
@@ -26,7 +46,17 @@ async function fixture() {
 		root,
 		discovered,
 		options: {
-			userDataPath: join(root, "app-data"),
+			userDataPath: join(diskRoot, "app-data"),
+			executableDiscovery: windows
+				? {
+						fileSystem: {
+							isDirectory: async (directory: string) => directory === discovered,
+							isExecutableFile: async () => false,
+							readDirectory: async () => null,
+							readRegularFile: async () => null,
+						},
+					}
+				: undefined,
 			nodePath,
 			platform: "darwin" as const,
 			inheritedEnvironment: { HOME: home, PATH: "/synthetic/inherited", CUSTOM_VALUE: "synthetic" },
@@ -56,7 +86,7 @@ describe("desktop runtime environment composition", () => {
 					captureOptions,
 				),
 			);
-			const result = await resolveDesktopRuntimeEnvironment({ ...options, spawnCapture });
+			const result = await resolveOnMac({ ...options, spawnCapture });
 			expect(result.source).toBe("login-shell");
 			expect(result.preferences.importLoginShellEnvironment).toBe(true);
 			expect(result.environment.PATH?.split(":")).toContain("/synthetic/login/bin");
@@ -74,7 +104,7 @@ describe("desktop runtime environment composition", () => {
 			extraExecutableDirectories: [],
 			importLoginShellEnvironment: false,
 		});
-		const result = await resolveDesktopRuntimeEnvironment(options);
+		const result = await resolveOnMac(options);
 		expect(result.source).toBe("inherited");
 		expect(result.preferences.importLoginShellEnvironment).toBe(false);
 		expect(result.environment.PATH?.split(":")).toContain(discovered);
@@ -101,7 +131,7 @@ describe("desktop runtime environment composition", () => {
 				captureOptions,
 			),
 		);
-		const first = await resolveDesktopRuntimeEnvironment({ ...options, spawnCapture });
+		const first = await resolveOnMac({ ...options, spawnCapture });
 		expect(first.source).toBe("login-shell");
 		expect(first.preferences.importLoginShellEnvironment).toBe(true);
 		expect(first.environment.PATH?.split(":").slice(0, 3)).toEqual([
@@ -116,7 +146,7 @@ describe("desktop runtime environment composition", () => {
 			...first.preferences,
 			importLoginShellEnvironment: false,
 		});
-		const refreshed = await resolveDesktopRuntimeEnvironment(options);
+		const refreshed = await resolveOnMac(options);
 		expect(refreshed.source).toBe("inherited");
 		expect(refreshed.environment.CUSTOM_VALUE).toBe("synthetic");
 		expect(refreshed.environment.PATH?.split(":")[1]).toBe(override);
@@ -131,7 +161,7 @@ describe("desktop runtime environment composition", () => {
 			extraExecutableDirectories: [override],
 			importLoginShellEnvironment: true,
 		});
-		const result = await resolveDesktopRuntimeEnvironment(options);
+		const result = await resolveOnMac(options);
 		expect(result).toMatchObject({
 			source: "fallback",
 			failureReason: "capture_failed",
@@ -148,7 +178,7 @@ describe("desktop runtime environment composition", () => {
 			extraExecutableDirectories: [],
 			importLoginShellEnvironment: true,
 		});
-		const result = await resolveDesktopRuntimeEnvironment({ ...options, isolatedLab: true });
+		const result = await resolveOnMac({ ...options, isolatedLab: true });
 		expect(result.source).toBe("inherited");
 		expect(result.environment.PATH?.split(":")).not.toContain(discovered);
 		expect(options.getLoginShell).not.toHaveBeenCalled();

@@ -5,10 +5,28 @@ import { access, lstat, readdir, readFile, realpath, rmdir, unlink } from "node:
 import { connect, type Socket } from "node:net";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { desktopFileSha256 } from "../../src/desktop-install/files.js";
 import { desktopGlobalPackageSlot } from "../../src/desktop-install/layout.js";
 import { assertDesktopPrivateDirectory } from "../../src/desktop-install/private-directory.js";
-import { desktopVersionSchema, managedDesktopInstallationReceiptSchema } from "../../src/desktop-install/receipt.js";
 import {
+	desktopSha256Schema,
+	desktopVersionSchema,
+	managedDesktopInstallationReceiptFilename,
+	managedDesktopInstallationReceiptSchema,
+} from "../../src/desktop-install/receipt.js";
+import { desktopPathExists } from "../../src/desktop-install/transaction-files.js";
+import type { DesktopInstallation } from "../../src/desktop-install/types.js";
+import { acquireWindowsDesktopMutation } from "../../src/desktop-install/windows-admission.js";
+import {
+	assertWindowsDispatcher,
+	readWindowsSelection,
+	selectedWindowsReceipt,
+	windowsPayloadPath,
+	windowsReceiptPath,
+	windowsSelectionSchema,
+} from "../../src/desktop-install/windows-selection.js";
+import {
+	type DesktopInstallationOwner,
 	desktopBuildIdentitySchema,
 	desktopInstallationOwnerSchema,
 } from "../../src/shared/desktop-installation-contract.js";
@@ -26,29 +44,43 @@ const fileIdentitySchema = z.strictObject({
 	sha256: z.string().regex(/^[a-f0-9]{64}$/u),
 });
 const npmVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/u);
-export const npmUpdateRequestSchema = z.strictObject({
-	schemaVersion: z.literal(1),
-	token: z.string().regex(/^[a-f0-9]{64}$/u),
-	createdAt: z.number(),
-	parentPid: z.number().int().positive(),
-	windowsLauncherPid: process.platform === "win32" ? z.number().int().positive() : z.null(),
-	authorizationTimeoutMs: z.number().int().min(100).max(300_000),
-	parentExitTimeoutMs: z.number().int().min(100).max(60_000),
-	verificationTimeoutMs: z.number().int().min(100).max(300_000),
-	installation: z.strictObject({
-		appPath: pathSchema,
-		receiptPath: pathSchema,
-		installId: z.uuid(),
-		version: desktopVersionSchema,
-		buildId: z.uuid(),
-		appAsarSha256: z.string().regex(/^[a-f0-9]{64}$/u),
-		owner: desktopInstallationOwnerSchema,
-	}),
-	targetVersion: desktopVersionSchema,
-	node: fileIdentitySchema,
-	npm: fileIdentitySchema,
-	npmVersion: npmVersionSchema,
-});
+export const npmUpdateRequestSchema = z
+	.strictObject({
+		schemaVersion: z.literal(1),
+		token: z.string().regex(/^[a-f0-9]{64}$/u),
+		createdAt: z.number(),
+		parentPid: z.number().int().positive(),
+		windowsLauncherPid: z.number().int().positive().nullable(),
+		authorizationTimeoutMs: z.number().int().min(100).max(300_000),
+		parentExitTimeoutMs: z.number().int().min(100).max(60_000),
+		verificationTimeoutMs: z.number().int().min(100).max(300_000),
+		installation: z.strictObject({
+			appPath: pathSchema,
+			physicalAppPath: pathSchema.optional(),
+			selection: windowsSelectionSchema.optional(),
+			legacyLauncherSha256: desktopSha256Schema.optional(),
+			receiptPath: pathSchema,
+			installId: z.uuid(),
+			version: desktopVersionSchema,
+			buildId: z.uuid(),
+			appAsarSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+			owner: desktopInstallationOwnerSchema,
+		}),
+		targetVersion: desktopVersionSchema,
+		node: fileIdentitySchema,
+		npm: fileIdentitySchema,
+		npmVersion: npmVersionSchema,
+	})
+	.refine(({ installation, windowsLauncherPid }) => {
+		const windows = process.platform === "win32";
+		const selected = installation.selection !== undefined;
+		return (
+			selected === (installation.physicalAppPath !== undefined) &&
+			(!selected || windows) &&
+			(installation.legacyLauncherSha256 !== undefined) === (windows && !selected) &&
+			(windowsLauncherPid !== null) === (windows && !selected)
+		);
+	}, "Only legacy Windows installations must wait for a launcher PID.");
 export type NpmUpdateRequest = z.infer<typeof npmUpdateRequestSchema>;
 export type NpmUpdateFileIdentity = z.infer<typeof fileIdentitySchema>;
 
@@ -146,20 +178,20 @@ export function updateEnvironment(environment: Readonly<NodeJS.ProcessEnv>, node
 /** Lifecycle scripts must resolve Node outside the app and npm package being replaced. */
 export async function externalUpdateEnvironment(
 	environment: Readonly<NodeJS.ProcessEnv>,
-	request: Pick<NpmUpdateRequest, "node" | "installation">,
+	request: { node: { path: string }; installation: Pick<DesktopInstallation, "appPath" | "owner"> },
 ): Promise<NodeJS.ProcessEnv> {
+	// Protect the whole stable tree, not just the selected physical generation.
+	const roots = await Promise.all([
+		realpath(request.installation.appPath),
+		realpath(request.installation.owner.packageRoot),
+	]);
 	const result = updateEnvironment(environment, request.node.path);
 	const paths: string[] = [];
 	const delimiter = process.platform === "win32" ? ";" : ":";
 	for (const entry of desktopEnvironmentPath(result, process.platform).split(delimiter)) {
 		try {
 			const path = await realpath(entry);
-			if (
-				![request.installation.appPath, request.installation.owner.packageRoot].some((root) =>
-					isWithin(root, path),
-				) &&
-				!paths.includes(path)
-			)
+			if (!roots.some((root) => isWithin(root, path)) && !path.includes(delimiter) && !paths.includes(path))
 				paths.push(path);
 		} catch {
 			/* Missing launch PATH entries cannot help this one-shot execution. */
@@ -319,24 +351,75 @@ export async function cleanupNpmUpdateDirectory(directory: string): Promise<void
 	await rmdir(directory);
 }
 
-export async function verifyNpmUpdateOwner(request: NpmUpdateRequest): Promise<void> {
-	const installation = request.installation;
-	const owner = installation.owner;
-	for (const path of [owner.prefix, owner.packageSlot, owner.packageRoot]) pathSchema.parse(path);
-	const receipt = managedDesktopInstallationReceiptSchema.parse(await readUpdateJson(installation.receiptPath));
+export function updateMetadataRoot(
+	installation: Pick<DesktopInstallation, "appPath" | "physicalAppPath" | "receiptPath" | "installId">,
+): string {
+	const { appPath, physicalAppPath, installId, receiptPath } = installation;
+	const directory = dirname(receiptPath);
+	if (physicalAppPath !== undefined) {
+		const root = dirname(dirname(directory));
+		if (
+			process.platform !== "win32" ||
+			physicalAppPath !== windowsPayloadPath(appPath, installId) ||
+			receiptPath !== windowsReceiptPath(root, installId)
+		)
+			throw new Error("The selected Windows installation paths changed.");
+		return root;
+	}
+	if (receiptPath !== join(directory, managedDesktopInstallationReceiptFilename))
+		throw new Error("The desktop installation receipt path changed.");
+	return directory;
+}
+
+async function checkedNpmSlot(owner: DesktopInstallationOwner) {
 	if (
 		owner.kind !== "npm" ||
 		owner.packageSlot !== desktopGlobalPackageSlot(owner.prefix) ||
 		owner.packageSlot !== owner.packageRoot ||
 		(await realpath(owner.prefix)) !== owner.prefix ||
-		(await realpath(owner.packageSlot)) !== owner.packageRoot ||
-		(await lstat(owner.packageSlot)).isSymbolicLink()
+		(await realpath(owner.packageSlot)) !== owner.packageRoot
 	)
-		throw new Error("The owning npm package slot changed. No update was started.");
+		throw new Error("The owning npm package slot changed.");
+	const slot = await lstat(owner.packageSlot);
+	if (!slot.isDirectory() || slot.isSymbolicLink()) throw new Error("The owning npm package slot changed.");
+	return slot;
+}
+
+async function verifyLiveNpmPackage(owner: DesktopInstallationOwner): Promise<void> {
+	const metadata = z
+		.object({ name: z.literal("quarterdeck"), version: desktopVersionSchema })
+		.parse(await readUpdateJson(join(owner.packageRoot, "package.json")));
+	const identity = desktopBuildIdentitySchema.parse(
+		await readUpdateJson(join(owner.packageRoot, "dist/build-manifest.json")),
+	);
+	if (metadata.version !== owner.identity.version || JSON.stringify(identity) !== JSON.stringify(owner.identity))
+		throw new Error("The owning npm package identity changed.");
+}
+
+export async function verifyNpmUpdateOwner(request: NpmUpdateRequest): Promise<void> {
+	const installation = request.installation;
+	const owner = installation.owner;
+	for (const path of [owner.prefix, owner.packageSlot, owner.packageRoot]) pathSchema.parse(path);
+	const root = updateMetadataRoot(installation);
+	if (await desktopPathExists(join(root, "transaction.json")))
+		throw new Error("An installation transaction is pending.");
+	const selection = installation.selection;
+	if (selection && JSON.stringify(await readWindowsSelection(root)) !== JSON.stringify(selection))
+		throw new Error("The selected Windows installation changed. No update was started.");
+	const receipt = selection
+		? await selectedWindowsReceipt(root, installation.appPath, selection)
+		: managedDesktopInstallationReceiptSchema.parse(await readUpdateJson(installation.receiptPath));
+	await checkedNpmSlot(owner);
 	if (
+		(installation.legacyLauncherSha256 !== undefined &&
+			receipt.windowsLauncherSha256 !== undefined &&
+			installation.legacyLauncherSha256 !== receipt.windowsLauncherSha256) ||
+		receipt.source !== "release" ||
+		receipt.arch !== process.arch ||
 		receipt.installId !== installation.installId ||
 		receipt.appPath !== installation.appPath ||
 		receipt.version !== installation.version ||
+		owner.identity.version !== installation.version ||
 		receipt.buildId !== installation.buildId ||
 		receipt.appAsarSha256 !== installation.appAsarSha256 ||
 		JSON.stringify(receipt.owner) !== JSON.stringify(owner)
@@ -344,20 +427,7 @@ export async function verifyNpmUpdateOwner(request: NpmUpdateRequest): Promise<v
 		throw new Error("The desktop installation owner changed. No update was started.");
 	await access(owner.prefix, constants.W_OK);
 	await access(dirname(owner.packageSlot), constants.W_OK);
-	try {
-		await lstat(join(dirname(installation.receiptPath), "transaction.json"));
-		throw new Error("An installation transaction is pending.");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	const metadata = z
-		.object({ name: z.literal("quarterdeck"), version: z.literal(installation.version) })
-		.parse(await readUpdateJson(join(owner.packageRoot, "package.json")));
-	const identity = desktopBuildIdentitySchema.parse(
-		await readUpdateJson(join(owner.packageRoot, "dist/build-manifest.json")),
-	);
-	if (metadata.version !== owner.identity.version || JSON.stringify(identity) !== JSON.stringify(owner.identity))
-		throw new Error("The owning npm package identity changed. No update was started.");
+	await verifyLiveNpmPackage(owner);
 }
 
 async function verifyUpdateInputs(request: NpmUpdateRequest): Promise<void> {
@@ -386,9 +456,8 @@ function wait(milliseconds: number): Promise<void> {
 
 async function waitForParentExit(request: NpmUpdateRequest, signal: AbortSignal): Promise<void> {
 	const deadline = Date.now() + request.parentExitTimeoutMs;
-	// Electron can exit long before the Windows launcher finishes draining its job.
-	// Waiting for both avoids changing the npm slot during drain; the installer still
-	// needs its own exclusive native admission before replacing any app files.
+	// Always wait for Electron. Only a legacy in-place replacement also needs
+	// the launcher's full-job drain. A generation watcher protects its own bytes.
 	for (const pid of [request.parentPid, request.windowsLauncherPid]) {
 		if (pid === null) continue;
 		while (!parentIsDead(pid)) {
@@ -404,29 +473,77 @@ async function waitForParentExit(request: NpmUpdateRequest, signal: AbortSignal)
 	}
 }
 
-async function runVisibleNpm(request: NpmUpdateRequest, environment: NodeJS.ProcessEnv): Promise<void> {
-	await new Promise<void>((resolve, reject) => {
+async function authorizeMutation(directory: string, request: NpmUpdateRequest): Promise<void> {
+	let release: (() => Promise<void>) | undefined;
+	if (process.platform === "win32") {
+		const { appPath, selection } = request.installation;
+		const launcher = join(appPath, "Quarterdeck.exe");
+		const digest = selection ? await assertWindowsDispatcher(launcher) : await desktopFileSha256(launcher);
+		if (digest !== (selection?.dispatcherSha256 ?? request.installation.legacyLauncherSha256))
+			throw new Error("The Windows dispatcher changed. No update was started.");
+		const lock = join(updateMetadataRoot(request.installation), "admission.lock");
+		release = await acquireWindowsDesktopMutation(launcher, lock);
+	}
+	try {
+		// Revalidate after acquiring the gate, not just when preparing the handoff.
+		await verifyUpdateInputs(request);
+		const original = npmUpdateRequestSchema.parse(await readUpdateJson(join(directory, "request.json")));
+		if (JSON.stringify(original) !== JSON.stringify(request)) throw new Error("The original update handoff changed.");
+		if (await desktopPathExists(join(directory, "cancelled")))
+			throw new Error("The update was cancelled before npm started.");
+	} finally {
+		// The probe reserves nothing. The hook must compare this same predecessor
+		// under its own lease before changing the selected generation.
+		await release?.();
+	}
+}
+
+async function runVisibleNpm(request: NpmUpdateRequest, environment: NodeJS.ProcessEnv): Promise<string | undefined> {
+	const { selection } = request.installation;
+	return new Promise((resolve, reject) => {
 		const child = spawn(
 			request.node.path,
 			[request.npm.path, ...npmUpdateArguments(request.installation.owner.prefix, request.targetVersion)],
 			{
-				env: environment,
+				env: selection
+					? { ...environment, QUARTERDECK_EXPECTED_WINDOWS_SELECTION: JSON.stringify(selection) }
+					: environment,
 				cwd: process.platform === "win32" ? dirname(request.node.path) : "/",
 				shell: false,
-				stdio: ["inherit", "inherit", "inherit"],
+				stdio: ["inherit", selection ? "pipe" : "inherit", "inherit"],
 			},
 		);
+		let activated: string | undefined;
+		if (selection && child.stdout) {
+			// Preserve visible --foreground-scripts output. Retain only enough bytes for
+			// a split completion line, never an unbounded log or an environment dump.
+			let tail = "";
+			child.stdout.pipe(process.stdout, { end: false });
+			child.stdout.on("data", (chunk: Buffer) => {
+				const text = tail + chunk.toString("latin1");
+				const match =
+					/\[quarterdeck-install\] Windows generation ([a-f0-9-]{36}) replaced by ([a-f0-9-]{36})\./u.exec(text);
+				if (match?.[1] === selection.installId) activated = match[2];
+				tail = text.slice(-160);
+			});
+			child.stdout.once("error", () => reject(new Error("Could not read the Windows installation result.")));
+		}
 		child.once("error", () => reject(new Error("npm could not start.")));
-		child.once("exit", (code) =>
-			code === 0 ? resolve() : reject(new Error(`npm failed (${code === null ? "interrupted" : `exit ${code}`}).`)),
-		);
+		child.once("close", (code) => {
+			if (code !== 0) reject(new Error(`npm failed (${code === null ? "interrupted" : `exit ${code}`}).`));
+			else if (selection && !activated) reject(new Error("npm did not confirm the Windows installation hook ran."));
+			else resolve(activated);
+		});
 	});
 }
 
-async function verifyUpdatedPair(request: NpmUpdateRequest, environment: NodeJS.ProcessEnv): Promise<void> {
+async function verifyUpdatedPair(
+	request: NpmUpdateRequest,
+	environment: NodeJS.ProcessEnv,
+	activated?: string,
+): Promise<void> {
 	const owner = request.installation.owner;
-	if ((await realpath(owner.packageSlot)) !== owner.packageRoot || (await lstat(owner.packageSlot)).isSymbolicLink())
-		throw new Error("The updated npm owner changed.");
+	const slot = await checkedNpmSlot(owner);
 	const cli = await realpath(join(owner.packageSlot, "dist/cli.js"));
 	if (!isWithin(owner.packageRoot, cli)) throw new Error("The updated CLI is outside its owning package.");
 	const result = JSON.parse(
@@ -446,12 +563,16 @@ async function verifyUpdatedPair(request: NpmUpdateRequest, environment: NodeJS.
 				source: z.literal("release"),
 				arch: z.literal(process.arch),
 				appPath: z.literal(request.installation.appPath),
+				physicalAppPath: pathSchema.optional(),
+				receiptPath: pathSchema,
+				installId: z.uuid(),
 				cleanupPending: z.literal(false),
 				owner: desktopInstallationOwnerSchema,
 			}),
 		})
 		.parse(result);
-	const updated = status.installation.owner;
+	const installed = status.installation;
+	const updated = installed.owner;
 	if (
 		updated.kind !== "npm" ||
 		updated.prefix !== owner.prefix ||
@@ -460,6 +581,44 @@ async function verifyUpdatedPair(request: NpmUpdateRequest, environment: NodeJS.
 		updated.identity.version !== request.targetVersion
 	)
 		throw new Error("npm completed, but the desktop pair does not have the expected owner and version.");
+	const windows = request.installation.selection !== undefined || installed.physicalAppPath !== undefined;
+	const root = updateMetadataRoot(request.installation);
+	const selection = windows ? await readWindowsSelection(root) : null;
+	if (windows) {
+		if (
+			installed.physicalAppPath === undefined ||
+			installed.installId === request.installation.installId ||
+			(request.installation.selection && installed.installId !== activated) ||
+			updateMetadataRoot(installed) !== root ||
+			selection?.installId !== installed.installId ||
+			(await desktopPathExists(join(root, "transaction.json")))
+		)
+			throw new Error("npm completed, but the expected new Windows generation is not selected.");
+		const receipt = await selectedWindowsReceipt(root, installed.appPath, selection);
+		if (
+			receipt.version !== installed.version ||
+			receipt.source !== installed.source ||
+			receipt.arch !== installed.arch ||
+			JSON.stringify(receipt.owner) !== JSON.stringify(installed.owner)
+		)
+			throw new Error("The selected Windows receipt does not match the updated desktop pair.");
+	}
+	// A concurrent npm install can replace the CLI without running the desktop hook.
+	// Neither the CLI's status snapshot nor a still-selected receipt proves the live pair.
+	const current = await checkedNpmSlot(updated);
+	if (
+		current.dev !== slot.dev ||
+		current.ino !== slot.ino ||
+		(await realpath(join(updated.packageSlot, "dist/cli.js"))) !== cli
+	)
+		throw new Error("The owning npm package slot changed during verification.");
+	await verifyLiveNpmPackage(updated);
+	if (
+		selection &&
+		(JSON.stringify(await readWindowsSelection(root)) !== JSON.stringify(selection) ||
+			(await desktopPathExists(join(root, "transaction.json"))))
+	)
+		throw new Error("The selected Windows installation changed during verification.");
 }
 
 /** All imports are bundled into the private copy before npm can replace either installation tree. */
@@ -484,8 +643,14 @@ export async function runNpmUpdateWorker(directory: string): Promise<number> {
 		channel = new NpmUpdateChannel(socket);
 		await channel.send({ kind: "hello", token: request.token });
 		const received = z
-			.strictObject({ kind: z.literal("environment"), environment: z.record(z.string(), z.string()) })
+			.strictObject({
+				kind: z.literal("environment"),
+				environment: z.record(z.string(), z.string()),
+				expectedWindowsSelection: windowsSelectionSchema.optional(),
+			})
 			.parse(await channel.next());
+		if (JSON.stringify(received.expectedWindowsSelection) !== JSON.stringify(request.installation.selection))
+			throw new Error("The Windows selection does not match the authenticated handoff.");
 		const environment = await externalUpdateEnvironment(received.environment, request);
 		console.log(
 			`Quarterdeck update: ${request.installation.version} → ${request.targetVersion}\nOwning npm prefix: ${request.installation.owner.prefix}\nWaiting for Quarterdeck to finish normal shutdown…`,
@@ -554,17 +719,10 @@ export async function runNpmUpdateWorker(directory: string): Promise<number> {
 		}
 		socket.destroy();
 		await validateUpdateDirectory(directory);
-		const original = npmUpdateRequestSchema.parse(await readUpdateJson(join(directory, "request.json")));
-		if (original.token !== request.token) throw new Error("The original update handoff changed.");
-		try {
-			await lstat(join(directory, "cancelled"));
-			throw new Error("The update was cancelled before npm started.");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-		await verifyUpdateInputs(request);
-		await runVisibleNpm(request, environment);
-		await verifyUpdatedPair(request, environment);
+		const lifecycleEnvironment = await externalUpdateEnvironment(environment, request);
+		await authorizeMutation(directory, request);
+		const activated = await runVisibleNpm(request, lifecycleEnvironment);
+		await verifyUpdatedPair(request, lifecycleEnvironment, activated);
 		console.log(
 			`\nQuarterdeck ${request.targetVersion} and its desktop app were verified. Reopen Quarterdeck from ${process.platform === "win32" ? "the Start menu" : "Applications or the Dock"}.`,
 		);

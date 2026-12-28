@@ -18,12 +18,9 @@ import originalFs from "original-fs";
 import type { DesktopDiagnosticEvent, DesktopDiagnosticState } from "../../src/core/api/desktop-diagnostics.js";
 import type { DesktopStartupFailureMessage } from "../../src/core/api/desktop-runtime-protocol.js";
 import type { RuntimeShutdownOutcome } from "../../src/core/api/runtime-shutdown.js";
-import {
-	DesktopInstallationError,
-	getDesktopAdmissionDescriptor,
-	validateDesktopInstallationForLaunch,
-} from "../../src/desktop-install/index.js";
+import { DesktopInstallationError } from "../../src/desktop-install/index.js";
 import { desktopApplicationBundleId } from "../../src/desktop-install/receipt.js";
+import { isolateWindowsAdmission } from "../../src/desktop-install/windows-admission-isolation.js";
 import { type DesktopLaunchAppIdentity, readDesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
 import { desktopAppRoot } from "./app-layout.js";
 import { DesktopCompareWindows } from "./compare-windows.js";
@@ -31,8 +28,8 @@ import { installDesktopAppearance } from "./desktop-appearance.js";
 import { createDesktopDiagnostics, type DesktopDiagnostics } from "./desktop-diagnostics.js";
 import { DesktopDialogs } from "./desktop-dialogs.js";
 import { DesktopHostEffectDispatcher } from "./desktop-host-effects.js";
-import { readDesktopLaunchAppIdentity } from "./desktop-launch-identity.js";
-import { DesktopLaunchRequests, desktopLaunchRefusal } from "./desktop-launch-requests.js";
+import { assertDesktopGenerationIdentity, readDesktopLaunchAppIdentity } from "./desktop-launch-identity.js";
+import { DesktopLaunchRequests, desktopInstanceRequest, desktopLaunchRefusal } from "./desktop-launch-requests.js";
 import { navigateDesktopDocument } from "./desktop-navigation.js";
 import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import { createDesktopWindow, restoreDesktopWindow } from "./desktop-window.js";
@@ -40,7 +37,11 @@ import { createDesktopDiagnosticExporter } from "./diagnostic-export.js";
 import { installEditorDraftSave } from "./editor-draft-save.js";
 import { DesktopEnvironmentController, type DesktopEnvironmentRefreshResult } from "./environment-controller.js";
 import { installDesktopEnvironmentIpc } from "./environment-ipc.js";
-import { type DesktopInstallationPreflight, preflightDesktopInstallation } from "./installation-preflight.js";
+import {
+	assertSameDesktopInstallation,
+	type DesktopInstallationPreflight,
+	preflightDesktopInstallation,
+} from "./installation-preflight.js";
 import { showInstallationProgress } from "./installation-progress.js";
 import { type DesktopLaunchConfig, readDesktopLaunchConfig, validateDesktopLaunchRequest } from "./launch-config.js";
 import type { DesktopLaunchEnvironmentResult } from "./launch-environment.js";
@@ -115,7 +116,8 @@ async function launchDesktop(
 	}
 	app.setPath("userData", launch.userDataPath);
 	app.setPath("sessionData", launch.userDataPath);
-	if (!app.requestSingleInstanceLock({ quarterdeckLaunch: launch.request })) {
+	const launchIdentity = appIdentity ? { ...appIdentity, stateHome: launch.stateHome } : null;
+	if (!app.requestSingleInstanceLock({ quarterdeckLaunch: desktopInstanceRequest(launch.request, launchIdentity) })) {
 		app.quit();
 		return;
 	}
@@ -159,7 +161,11 @@ async function launchDesktop(
 	let startupFailureCode: DesktopStartupFailureMessage["code"] = "startup_failed";
 	let preparation: Promise<void> | null = null;
 	let environmentCleanupUnconfirmed = false;
-	const nativeNotifications = !launch.synthetic && Notification.isSupported();
+	const windowsLauncher =
+		process.platform === "win32" && installation ? join(installation.appPath, "Quarterdeck.exe") : undefined;
+	// Even probing Electron's WinRT presenter would retarget the installed shortcut into this generation.
+	const windowsBannerLauncher = admission?.installId ? windowsLauncher : undefined;
+	const nativeNotifications = !launch.synthetic && (windowsBannerLauncher !== undefined || Notification.isSupported());
 	const selection = new RuntimeSelection({ desktop: true, nativeDialogs: !launch.synthetic, nativeNotifications });
 	const getWindow = (): BrowserWindow | null =>
 		renderer && !renderer.contents.isDestroyed() ? BrowserWindow.fromWebContents(renderer.contents) : null;
@@ -198,7 +204,8 @@ async function launchDesktop(
 	const checkInstallationForRuntimeWork = async (): Promise<boolean> => {
 		if (!installation) return true;
 		try {
-			await validateDesktopInstallationForLaunch({ appPath: installation.appPath, version: app.getVersion() });
+			const current = await prepareDesktopInstallation(launch);
+			assertSameDesktopInstallation({ installation, admission }, current.installation);
 			return true;
 		} catch (error: unknown) {
 			await dialogs.message({
@@ -251,7 +258,6 @@ async function launchDesktop(
 				!shutdownConfirmed,
 		);
 	const connectedProduct = (): boolean => productReady() && renderer?.generation === selection.get()?.generation;
-	const launchIdentity = appIdentity ? { ...appIdentity, stateHome: launch.stateHome } : null;
 	const launchRequests = new DesktopLaunchRequests(
 		launchIdentity,
 		(projectPath) => {
@@ -615,7 +621,7 @@ async function launchDesktop(
 						},
 					}),
 				runHelper: async () =>
-					(await checkInstallationForRuntimeWork())
+					(await checkInstallationForRuntimeWork()) && isAllowed()
 						? await recoverySupervisor.recoverPriorSessions()
 						: "unavailable",
 				retryRuntime: async () => {
@@ -644,6 +650,14 @@ async function launchDesktop(
 					})
 					.catch(() => undefined);
 			},
+			onLateCleanExit: () => {
+				// A retry may already be sealing the offline document. Clearing the
+				// selection aborts its preflight; let that transition retire it instead.
+				if (coordinator?.isPending() || stopping || shutdownConfirmed) return;
+				if (loadedGeneration) retainStoppedBoard();
+				else void clearRuntime();
+				rebuildMenu();
+			},
 			onUnexpectedExit: () => {
 				clearRuntime();
 				if (stopping || shutdownConfirmed) return;
@@ -664,6 +678,7 @@ async function launchDesktop(
 			buildId: bundle.buildId,
 			synthetic: launch.synthetic,
 			nativeNotifications,
+			windowsBannerLauncher,
 			isCurrent: () => runtime === selection.get() && !stopping && !shutdownConfirmed,
 			onAudioFailure: (eventType) => record({ kind: "notification_audio", eventType, outcome: "failed" }),
 			getFocus: () => ({
@@ -807,17 +822,21 @@ async function launchDesktop(
 
 	app.on("second-instance", (_event, _args, _cwd, additionalData: unknown) => {
 		record({ kind: "lifecycle", action: "second_instance" });
-		restoreWindow();
+		if (!launchIdentity?.installId) restoreWindow();
 		if (!additionalData || typeof additionalData !== "object" || Array.isArray(additionalData)) return;
 		const envelope = additionalData as Record<string, unknown>;
-		if (Object.keys(envelope).length !== 1 || envelope.quarterdeckLaunch == null) return;
+		if (Object.keys(envelope).length !== 1 || (!launchIdentity?.installId && envelope.quarterdeckLaunch == null))
+			return;
 		void (async () => {
 			let refusal = desktopLaunchRefusal(envelope.quarterdeckLaunch, launchIdentity);
 			if (!refusal) {
 				try {
-					refusal = launchRequests.accept(
-						await validateDesktopLaunchRequest(envelope.quarterdeckLaunch, launch.lab),
-					);
+					const request = await validateDesktopLaunchRequest(envelope.quarterdeckLaunch, launch.lab);
+					if (launchIdentity?.installId) {
+						if (!(await checkInstallationForRuntimeWork()) || stopping || shutdownConfirmed) return;
+						restoreWindow();
+					}
+					refusal = launchRequests.accept(request);
 				} catch {
 					refusal =
 						"The requested project or state home is unavailable. Run quarterdeck --desktop from its repository again.";
@@ -931,19 +950,17 @@ async function launchDesktop(
 		});
 	}
 	const createWindow = (): void => {
-		const launcher =
-			process.platform === "win32" && installation ? join(installation.appPath, "Quarterdeck.exe") : null;
 		renderer = createDesktopWindow({
 			partition,
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
 			showWindow: showWindow && !documentLaunch,
 			integratedTitleBar: !appearance.getClassicStyle(),
-			...(launcher && {
+			...(windowsLauncher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,
-					appIconPath: launcher,
-					relaunchCommand: `"${launcher}"`,
+					appIconPath: windowsLauncher,
+					relaunchCommand: `"${windowsLauncher}"`,
 					relaunchDisplayName: "Quarterdeck",
 				},
 			}),
@@ -1115,7 +1132,11 @@ async function launchDesktop(
 				return { kind: "cancelled" };
 			if (!canUpdate()) return { kind: "cancelled" };
 			record({ kind: "shutdown", phase: "requested", intent: "update" });
-			return await coordinator.request("update", authorize);
+			return await coordinator.request("update", async () => {
+				if (admission?.installId && !(await checkInstallationForRuntimeWork()))
+					throw new Error("The selected desktop installation changed before update.");
+				await authorize();
+			});
 		},
 		onCancelledQuit: () => {
 			markdownWindows?.cancelQuit();
@@ -1268,6 +1289,8 @@ async function launchDesktop(
 				? join(process.resourcesPath, "runtime")
 				: resolve(import.meta.dirname, "..", ".stage", process.arch, "runtime");
 			bundle = readRuntimeBundle(resourceRoot, app.getVersion(), process.arch, process.platform);
+			if (admission?.installId && (bundle.root !== resourceRoot || bundle.buildId !== appIdentity?.buildId))
+				throw new Error("The bundled runtime changed after installation validation.");
 			record({ kind: "startup", phase: "bundle_validated" });
 			const environmentForHelper = await resolveEnvironment();
 			if (stopping || shutdownConfirmed || environmentCleanupUnconfirmed) return;
@@ -1303,7 +1326,7 @@ async function launchDesktop(
 
 async function prepareDesktopInstallation(launch: DesktopLaunchConfig) {
 	const request = launch.request;
-	const installation = app.isPackaged
+	const preflight = app.isPackaged
 		? await preflightDesktopInstallation({
 				appPath: desktopAppRoot(app.getAppPath()),
 				version: app.getVersion(),
@@ -1323,6 +1346,8 @@ async function prepareDesktopInstallation(launch: DesktopLaunchConfig) {
 				readDesktopArchive,
 			).catch(() => null)
 		: null;
+	if (preflight.installation?.physicalAppPath)
+		assertDesktopGenerationIdentity(preflight.installation, appIdentity, process.execPath);
 	if (request) {
 		const refusal = desktopLaunchRefusal(
 			request,
@@ -1330,7 +1355,7 @@ async function prepareDesktopInstallation(launch: DesktopLaunchConfig) {
 		);
 		if (refusal) throw new Error(refusal);
 	}
-	return { appIdentity, installation };
+	return { appIdentity, installation: preflight };
 }
 
 function refuseDesktopLaunch(error: unknown): void {
@@ -1358,13 +1383,17 @@ const launchConfig = await (async () => {
 if (launchConfig) {
 	app.setPath("userData", launchConfig.userDataPath);
 	app.setPath("sessionData", launchConfig.userDataPath);
-	const closeProgress =
-		process.platform === "win32" && app.isPackaged && !launchConfig.synthetic && getDesktopAdmissionDescriptor()
-			? showInstallationProgress()
-			: () => {};
 	const prepare = async () => {
+		let closeProgress: () => void = () => {};
 		try {
 			const { appIdentity, installation } = await prepareDesktopInstallation(launchConfig);
+			const selected = installation.installation;
+			if (selected?.physicalAppPath) {
+				// Even the progress renderer must not start before the inherited
+				// descriptor has been restricted to explicit helper handoffs.
+				await isolateWindowsAdmission(selected.physicalAppPath, selected.windowsAdmissionIsolationSha256, 198);
+				if (!launchConfig.synthetic) closeProgress = showInstallationProgress();
+			}
 			void launchDesktop(launchConfig, appIdentity, installation, closeProgress).catch((error: unknown) => {
 				closeProgress();
 				refuseDesktopLaunch(error);

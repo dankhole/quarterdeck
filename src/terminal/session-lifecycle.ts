@@ -210,6 +210,12 @@ export async function spawnTaskSession(
 	let session: PtySession;
 	let callbacksReady = false;
 	let handoffFailed = false;
+	let failedHandoffCleanup: Promise<void> | undefined;
+	const finishFailedHandoff = () => {
+		entry.pendingSessionStart = false;
+		entry.pendingSessionStartSince = null;
+		failedHandoffCleanup = launch?.cleanup?.().catch(() => {});
+	};
 	const preHandoffOutput: Buffer[] = [];
 	let preHandoffExit: PtyExitEvent | null = null;
 	try {
@@ -235,11 +241,10 @@ export async function spawnTaskSession(
 			},
 			onExit: (event) => {
 				if (!callbacksReady) {
+					if (preHandoffExit) return;
 					preHandoffExit = event;
-					if (handoffFailed) {
-						entry.pendingSessionStart = false;
-						entry.pendingSessionStartSince = null;
-					}
+					if (entry.pendingTaskPty?.session === sessionForCallbacks) entry.pendingTaskPty = null;
+					if (handoffFailed) finishFailedHandoff();
 					sessionLog.warn("task session exited before spawn handoff completed", {
 						taskId: request.taskId,
 						exitCode: event.exitCode,
@@ -257,30 +262,37 @@ export async function spawnTaskSession(
 			},
 		});
 		sessionForCallbacks = session;
+		if (!preHandoffExit) entry.pendingTaskPty = { session, registered: false };
 		await session.registerManagedProcessOwnership?.(hookSessionInstanceId);
+		if (entry.pendingTaskPty) entry.pendingTaskPty.registered = true;
+		if (!deps.isLaunchAllowed()) throw new TaskSessionStartCancelledError();
+		entry.pendingTaskPty = null;
 	} catch (error) {
+		handoffFailed = true;
+		preHandoffOutput.length = 0;
+		entry.hookEventOrder = null;
+		markTaskSessionLaunchCancelled(entry.launchMonitor);
+		entry.launchMonitor = null;
+		terminalStateMirror.dispose();
+		// Cancellation cannot publish a replacement or shed an already spawned PTY.
+		// Runtime shutdown must capture the tree before signalling; an ordinary
+		// rejection requests a stop but still retains launch files until exact exit.
+		if (!sessionForCallbacks || preHandoffExit) {
+			finishFailedHandoff();
+		} else if (!request.startupRecoveryShutdown?.aborted && !sessionForCallbacks.wasInterrupted()) {
+			sessionForCallbacks.stop({ interrupted: true });
+		}
+		if (failedHandoffCleanup) await failedHandoffCleanup;
+		if (!deps.isLaunchAllowed()) throw new TaskSessionStartCancelledError();
 		sessionLog.error("failed to spawn task session", {
 			taskId: request.taskId,
 			agentId: request.agentId,
 			hasBinary: commandBinary.length > 0,
 			errorClass: error instanceof Error ? normalizeDiagnosticErrorClass(error.name) : "UnknownError",
 		});
-		handoffFailed = true;
-		preHandoffOutput.length = 0;
-		// Once the native PTY exists a stop request does not prove it exited.
-		// Keep launch/cleanup admission closed until this exact PTY's exit callback.
-		if (!sessionForCallbacks || preHandoffExit) {
-			entry.pendingSessionStart = false;
-			entry.pendingSessionStartSince = null;
-		}
-		entry.hookEventOrder = null;
-		markTaskSessionLaunchCancelled(entry.launchMonitor);
-		entry.launchMonitor = null;
-		sessionForCallbacks?.stop({ interrupted: true });
-		if (launch.cleanup) {
-			await launch.cleanup().catch(() => {});
-		}
-		terminalStateMirror.dispose();
+		// Only the coordinator can exhaust an automatic resume. Keep the prior
+		// chat and its semantics intact while a retry is still possible.
+		if (request.startupRecoveryToken) throw new Error(formatSpawnFailure(commandBinary, error, "task"));
 		const current = request.resumeConversation ? deps.getSummary(request.taskId) : null;
 		const priorChat =
 			current &&
@@ -398,7 +410,9 @@ export async function spawnTaskSession(
 			: null,
 		nativeWorkEvidence: null,
 		stalledSince: null,
-		startupRecoveryRequired: false,
+		// Native spawn is not readiness. An early exit can leave this task
+		// processless during the coordinator's retry delay, including across Quit.
+		...(request.startupRecoveryToken ? {} : { startupRecoveryRequired: false }),
 		startupRecoverySemanticStateUncertain: restoredSemanticStateIsUncertain,
 		warningMessage: request.startupRecoveryWarningMessage ?? null,
 	});
@@ -947,7 +961,7 @@ export function hydrateSessionEntries(
 				hadPersistedPid: false,
 				requiresStartupRecovery: false,
 			});
-		} else if (recoveryPolicy.semanticStateUncertain) {
+		} else if (recoveryPolicy.semanticStateUncertain && requiresStartupRecovery) {
 			deps.updateStore(taskId, {
 				startupRecoveryRequired: true,
 				startupRecoverySemanticStateUncertain: true,

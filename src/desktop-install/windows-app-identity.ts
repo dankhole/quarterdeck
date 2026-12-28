@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
 	desktopResourcePathsForPlatform,
+	WINDOWS_ADMISSION_ISOLATION_PATH,
 	WINDOWS_CREDENTIAL_HELPER_PATH,
 } from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { windowsPeArchitecture } from "../../desktop/scripts/windows-pe.mjs";
@@ -12,6 +13,7 @@ import { desktopAppTreeSha256, desktopFileSha256, desktopPhysicalFileSystem, rea
 import { desktopResourcesPath } from "./layout.js";
 import type { DesktopReleaseManifest } from "./metadata.js";
 import { desktopApplicationBundleId } from "./receipt.js";
+import { desktopPathExists } from "./transaction-files.js";
 import type { DesktopInstallationArchitecture } from "./types.js";
 
 /** Physical PE/resource inspection; no candidate code is executed by the installer. */
@@ -20,7 +22,7 @@ export async function inspectWindowsDesktopApp(
 	version: string,
 	arch: DesktopInstallationArchitecture,
 	release?: DesktopReleaseManifest,
-): Promise<DesktopAppIdentity & { launcherSha256: string }> {
+): Promise<DesktopAppIdentity & { launcherSha256: string; admissionIsolationSha256?: string }> {
 	const canonical = await desktopPhysicalFileSystem.realpath(appPath);
 	const tree = await desktopAppTreeSha256(canonical, "win32");
 	const resources = desktopResourcesPath(canonical, "win32");
@@ -66,11 +68,17 @@ export async function inspectWindowsDesktopApp(
 	// Older receipts still need to verify for upgrade, rollback, and uninstall.
 	const legacyNodeHost = "runtime/bin/nodeHost.exe";
 	const wrappedNode = (await desktopFileSha256(node)) === bootstrap;
+	const isolation = join(resources, WINDOWS_ADMISSION_ISOLATION_PATH);
+	const hasIsolation = await desktopPathExists(isolation);
+	if (release && hasIsolation !== Boolean(release.checksums[WINDOWS_ADMISSION_ISOLATION_PATH]))
+		throw new DesktopInstallationError(
+			"invalid_artifact",
+			"The Windows admission isolation module does not match the release manifest.",
+		);
 	const resourcePaths = [
-		// Installed app identities also cover the full tree. Legacy installs
-		// may not ship this helper; verify its hash when the release declares it.
 		...desktopResourcePathsForPlatform("win32", {
 			legacyWindows: !release?.checksums[WINDOWS_CREDENTIAL_HELPER_PATH],
+			legacyAdmissionIsolation: !hasIsolation,
 		}),
 		...(wrappedNode ? [legacyNodeHost] : []),
 	];
@@ -90,6 +98,7 @@ export async function inspectWindowsDesktopApp(
 		node,
 		...(wrappedNode ? [join(resources, legacyNodeHost)] : []),
 		join(resources, "runtime/installation-admission.exe"),
+		...(hasIsolation ? [isolation] : []),
 		join(resources, `runtime/node_modules/node-pty/prebuilds/win32-${arch}/conpty.node`),
 		join(resources, `runtime/node_modules/node-pty/prebuilds/win32-${arch}/conpty_console_list.node`),
 	]) {
@@ -123,5 +132,8 @@ export async function inspectWindowsDesktopApp(
 		appAsarSha256: await desktopFileSha256(join(resources, "app.asar")),
 		appTreeSha256: tree,
 		launcherSha256: bootstrap,
+		admissionIsolationSha256: hasIsolation
+			? (release?.checksums[WINDOWS_ADMISSION_ISOLATION_PATH] ?? (await desktopFileSha256(isolation)))
+			: undefined,
 	};
 }

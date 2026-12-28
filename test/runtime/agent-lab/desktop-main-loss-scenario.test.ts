@@ -252,6 +252,7 @@ function setup() {
 		providerSessionId: "agent-lab-task",
 		resumeKind: "targeted",
 		requestedSessionId: "agent-lab-task",
+		promptPresent: false,
 		historyPresent: true,
 	});
 	vi.mocked(listDesktopProcesses).mockResolvedValue([]);

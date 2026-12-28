@@ -46,6 +46,9 @@ describe("bounded npm desktop launch contract", () => {
 	it.each([
 		{ schemaVersion: 2 },
 		{ arch: "ia32" },
+		{ installId: "../other" },
+		{ installId: "A1823621-E01A-42EF-BA36-1200787D2C15" },
+		{ physicalAppPath: "/selected/by/the/caller" },
 		{ appAsarSha256: "not-a-digest" },
 		{ stateHome: "relative" },
 		{ projectPath: "/project\ncontrol" },

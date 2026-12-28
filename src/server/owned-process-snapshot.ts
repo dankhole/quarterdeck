@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { mergeProcessEnvironment } from "../core/process-environment.js";
+import { readNativeWindowsProcesses, windowsSnapshotReader } from "../core/windows-native-process-snapshot.js";
 import { queryWindowsProcessTreeSnapshot, type WindowsProcessTreeSnapshot } from "../core/windows-process-snapshot.js";
+import { WINDOWS_COLD_SNAPSHOT_MS, WINDOWS_WARM_SNAPSHOT_MS } from "../core/windows-process-timing.js";
 import { createWindowsOwnedProcessProbe } from "./owned-process-windows-probe.js";
 
 /** Ordering is meaningful only within the same source clock (and Linux boot). */
@@ -56,12 +58,17 @@ function bsdBirthTime(fields: readonly string[]): bigint {
 	return BigInt(date.getTime() / 1_000);
 }
 
-function windowsSnapshot(row: WindowsProcessTreeSnapshot): OwnedProcessSnapshot {
+function windowsSnapshot(row: WindowsProcessTreeSnapshot & { creationTicks?: string }): OwnedProcessSnapshot {
 	return {
 		pid: row.pid,
 		parentPid: row.parentPid,
+		// PTY registration uses CIM microseconds. For native observations retain
+		// the full FILETIME precision for ancestry, reuse checks and termination.
 		creationIdentity: row.creationTime ?? "",
-		birthTime: row.creationTime === null ? undefined : { clock: "windows", value: BigInt(row.creationTime) },
+		birthTime:
+			row.creationTime === null
+				? undefined
+				: { clock: "windows", value: BigInt(row.creationTicks ?? row.creationTime) },
 		preciseIdentity: true,
 		zombie: false,
 	};
@@ -71,7 +78,15 @@ function windowsSnapshot(row: WindowsProcessTreeSnapshot): OwnedProcessSnapshot 
 export class OwnedProcessSnapshotSession {
 	private probe?: ReturnType<typeof createWindowsOwnedProcessProbe>;
 
+	private queried = false;
+
 	queryWindows() {
+		const reader = windowsSnapshotReader();
+		if (reader) {
+			const timeout = this.queried ? WINDOWS_WARM_SNAPSHOT_MS : WINDOWS_COLD_SNAPSHOT_MS;
+			this.queried = true;
+			return readNativeWindowsProcesses(reader, timeout);
+		}
 		this.probe ??= createWindowsOwnedProcessProbe();
 		return this.probe.snapshot();
 	}

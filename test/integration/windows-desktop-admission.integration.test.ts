@@ -1,14 +1,33 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import {
+	appendFile,
+	copyFile,
+	link,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	symlink,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildWindowsAdmission } from "../../desktop/scripts/windows-native-admission.mjs";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
 import { resolveWindowsSystem32ExecutablePath } from "../../src/core/windows-system-paths.js";
 import { acquireDesktopMutation } from "../../src/desktop-install/admission.js";
+import { desktopFileSha256 } from "../../src/desktop-install/files.js";
+import type { ManagedDesktopInstallationReceipt } from "../../src/desktop-install/receipt.js";
 import { readRuntimeBootIdentity } from "../../src/server/runtime-boot-identity.js";
 
 const execute = promisify(execFile);
@@ -19,16 +38,16 @@ interface Lease {
 	handle: string;
 	birth: string;
 }
-async function acquire(lock: string, otherBoot = false): Promise<Lease> {
-	const { stdout } = await execute(executable, ["--quarterdeck-acquire-mutation", lock], {
+async function acquire(lock: string, otherBoot = false, helper = executable): Promise<Lease> {
+	const { stdout } = await execute(helper, ["--quarterdeck-acquire-mutation", lock], {
 		env: { ...process.env, QUARTERDECK_TEST_OTHER_BOOT: otherBoot ? "1" : "0" },
 		timeout: 10000,
 		windowsHide: true,
 	});
 	return JSON.parse(stdout) as Lease;
 }
-async function release(lock: string, lease: Lease) {
-	await execute(executable, ["--quarterdeck-release-mutation", lock, lease.handle, lease.birth], {
+async function release(lock: string, lease: Lease, helper = executable) {
+	await execute(helper, ["--quarterdeck-release-mutation", lock, lease.handle, lease.birth], {
 		timeout: 10000,
 		windowsHide: true,
 	});
@@ -112,6 +131,446 @@ child.unref();`;
 	};
 	return { child, exited, stop };
 }
+
+// Compile the actual dispatcher branch against a disposable login profile.
+// A real Node image acts as Electron; no package code, shell or live app runs.
+describe.skipIf(process.platform !== "win32")("Windows generation dispatcher", () => {
+	let temporary: string,
+		app: string,
+		metadata: string,
+		dispatcher: string,
+		watcher: string,
+		gate: string,
+		selector: string;
+	let first: Awaited<ReturnType<typeof generation>>, second: typeof first;
+	const options = { timeout: 10_000, windowsHide: true };
+	const serialize = (value: unknown) => `${JSON.stringify(value, null, "\t")}\n`;
+
+	async function generation(installId: string, includeNode = false) {
+		const payload = join(app, "versions", installId, "app");
+		const host = join(payload, "host/Quarterdeck.exe");
+		const runtime = join(payload, "host/resources/runtime");
+		const node = join(runtime, "bin/node.exe");
+		const receipt = join(metadata, "generations", installId, "receipt.json");
+		await mkdir(dirname(receipt), { recursive: true });
+		await mkdir(dirname(node), { recursive: true });
+		await copyFile(process.execPath, host);
+		if (includeNode) await copyFile(process.execPath, node);
+		await copyFile(dispatcher, join(payload, "Quarterdeck.exe"));
+		await copyFile(dispatcher, join(runtime, "installation-admission.exe"));
+		const isolation = join(runtime, "admission-isolation.node");
+		await copyFile(join(temporary, "build/admission-isolation.node"), isolation);
+		const identity = {
+			schemaVersion: 1 as const,
+			version: "1.0.0",
+			buildId: randomUUID(),
+			sourceSha: "a".repeat(40),
+			sourceDirty: false,
+		};
+		const record: ManagedDesktopInstallationReceipt = {
+			schemaVersion: 2,
+			managedBy: "quarterdeck-npm",
+			installId,
+			version: identity.version,
+			buildId: identity.buildId,
+			arch: process.arch === "arm64" ? "arm64" : "x64",
+			source: "local",
+			appPath: app,
+			bundleId: "io.github.dankhole.quarterdeck",
+			appAsarSha256: "a".repeat(64),
+			appTreeSha256: "b".repeat(64),
+			windowsLauncherSha256: await desktopFileSha256(dispatcher),
+			windowsAdmissionIsolationSha256: await desktopFileSha256(isolation),
+			desktopLaunchProtocolVersion: 1,
+			updatesEnabled: false,
+			owner: { kind: "link", packageRoot: temporary, packageSlot: temporary, prefix: temporary, identity },
+			signing: { verified: false, teamId: null },
+			release: null,
+		};
+		await writeFile(receipt, serialize(record));
+		const selection = {
+			schemaVersion: 3,
+			installId,
+			receiptSha256: await desktopFileSha256(receipt),
+			dispatcherSha256: await desktopFileSha256(dispatcher),
+			hostSha256: await desktopFileSha256(host),
+		};
+		return { selection, payload, host, receipt, node, lock: join(metadata, `generation-${installId}.lock`) };
+	}
+
+	async function mutate(lock: string, work?: () => Promise<void>) {
+		const lease = await acquire(lock, false, dispatcher);
+		try {
+			await work?.();
+		} finally {
+			await release(lock, lease, dispatcher);
+		}
+	}
+	const select = (value: typeof first) => mutate(gate, () => writeFile(selector, serialize(value.selection)));
+	const refuseLaunch = async (path = dispatcher) => {
+		await expect(execute(path, ["-e", "console.log('HOST_RAN')"], options)).rejects.toMatchObject({
+			code: 73,
+			stdout: "",
+		});
+	};
+
+	beforeAll(async () => {
+		temporary = await realpath(await mkdtemp(join(tmpdir(), "quarterdeck-agent-lab-")));
+		const profile = join(temporary, "native-profile");
+		app = join(profile, "AppData/Local/Programs/Quarterdeck");
+		metadata = join(profile, "AppData/Local/Quarterdeck/installation");
+		dispatcher = join(app, "Quarterdeck.exe");
+		watcher = join(app, "Quarterdeck-watch.exe");
+		gate = join(metadata, "admission.lock");
+		selector = join(metadata, "managed-installation.json");
+		await ensurePrivateDirectory(temporary);
+		await mkdir(app, { recursive: true });
+		await mkdir(metadata, { recursive: true });
+		await mkdir(join(profile, "StartMenu"));
+		const bootstrap = await buildWindowsAdmission(join(temporary, "build/admission.exe"), {
+			gui: true,
+			labProfileRoot: profile,
+		});
+		await copyFile(bootstrap, dispatcher);
+		await copyFile(bootstrap, watcher);
+		first = await generation("fea80151-1f77-46b8-8602-7308b6f47ff6", true);
+		second = await generation(randomUUID());
+	}, 130_000);
+	afterAll(async () => {
+		if (temporary) await rm(temporary, { recursive: true, force: true, maxRetries: 5 });
+	});
+
+	it("accepts only canonical mutation locks and isolates legacy and generation evidence", async () => {
+		expect((await readFile(dispatcher)).includes("Quarterdeck-Windows-Selector-v3")).toBe(true);
+		await execute(dispatcher, ["--quarterdeck-shortcut-install"], options);
+		await execute(dispatcher, ["--quarterdeck-test-check-shortcut"], options);
+		await execute(dispatcher, ["--quarterdeck-shortcut-remove"], options);
+		const id = first.selection.installId;
+		for (const path of [
+			join(app, basename(first.lock)),
+			`${metadata}\\.\\${basename(first.lock)}`,
+			`${first.lock}.extra`,
+			join(metadata, `generation-${id.toUpperCase()}.lock`),
+			join(metadata, `generation-${id.slice(0, 14)}1${id.slice(15)}.lock`),
+			join(metadata, `generation-${id.slice(0, 19)}c${id.slice(20)}.lock`),
+		]) {
+			await expect(mutate(path)).rejects.toMatchObject({ code: 73 });
+		}
+		for (const [damaged, unaffected] of [
+			[gate, first.lock],
+			[first.lock, gate],
+		]) {
+			const marker = `${damaged}.launch-corrupt`;
+			await writeFile(marker, "invalid evidence");
+			try {
+				await expect(mutate(damaged)).rejects.toMatchObject({ code: 75 });
+				await mutate(unaffected);
+				await mutate(second.lock);
+			} finally {
+				await rm(marker);
+			}
+		}
+	});
+
+	it("rejects malformed, noncanonical, mismatched or pending selections without executing any host", async () => {
+		const value = first.selection;
+		// Both generations are present. Neither may be discovered when the selector is absent or torn.
+		await rm(selector, { force: true });
+		await refuseLaunch();
+		for (const bytes of [
+			serialize(value).slice(0, -1),
+			JSON.stringify(value),
+			`${serialize(value)}\0`,
+			serialize({ ...value, unknown: true }),
+			serialize({ ...value, schemaVersion: 4 }),
+			serialize({ ...value, installId: randomUUID() }),
+			serialize({ ...value, installId: value.installId.toUpperCase() }),
+			serialize({ ...value, receiptSha256: value.receiptSha256.toUpperCase() }),
+			serialize({ ...value, receiptSha256: second.selection.receiptSha256 }),
+			serialize({ ...value, dispatcherSha256: value.hostSha256 }),
+			serialize({ ...value, hostSha256: value.dispatcherSha256 }),
+		]) {
+			await writeFile(selector, bytes);
+			await refuseLaunch();
+		}
+		await select(first);
+		const transaction = join(metadata, "transaction.json");
+		await writeFile(transaction, "{}");
+		try {
+			await refuseLaunch();
+		} finally {
+			await rm(transaction);
+		}
+		await mutate(gate, refuseLaunch);
+		await mutate(first.lock, refuseLaunch);
+		await refuseLaunch(join(first.payload, "Quarterdeck.exe"));
+		await refuseLaunch(watcher);
+	}, 30_000);
+
+	it("replaces inherited selector evidence with the exact bytes dispatched, even across a same-ID receipt rewrite", async () => {
+		const current = await generation(randomUUID());
+		await select(current);
+		const original = await desktopFileSha256(selector);
+		const launch = async (inherited: string) => {
+			const { stdout } = await execute(dispatcher, ["-p", "process.env.QUARTERDECK_INSTALLATION_SELECTOR_SHA256"], {
+				...options,
+				env: { ...process.env, QUARTERDECK_INSTALLATION_SELECTOR_SHA256: inherited },
+			});
+			return stdout.trim();
+		};
+		expect(await launch("untrusted")).toBe(original);
+		await mutate(gate, async () => {
+			await appendFile(current.receipt, "\n");
+			await writeFile(
+				selector,
+				serialize({ ...current.selection, receiptSha256: await desktopFileSha256(current.receipt) }),
+			);
+		});
+		const replacement = await desktopFileSha256(selector);
+		expect(replacement).not.toBe(original);
+		expect(await launch(original)).toBe(replacement);
+	}, 30_000);
+
+	it("refuses a new helper after a same-ID metadata rewrite even though the receipt is still valid", async () => {
+		const current = await generation(randomUUID(), true);
+		await select(current);
+		const cli = join(dirname(current.node), "../dist/cli.js");
+		const module = pathToFileURL(resolve("src/desktop-install/helper-admission.ts")).href;
+		await mkdir(dirname(cli), { recursive: true });
+		await writeFile(join(dirname(cli), "package.json"), JSON.stringify({ type: "module" }));
+		await writeFile(
+			cli,
+			`import { admitDesktopHelper } from ${JSON.stringify(module)};
+try {
+    await admitDesktopHelper();
+    console.log('admitted');
+} catch (error) {
+    if (error.code !== 'installation_changed') throw error;
+    console.log(error.code);
+}`,
+		);
+		// Hold the real admission descriptor throughout. Rewrite only whitespace in the
+		// receipt and update its selector digest, without touching the physical build.
+		const script = `
+const fs = require('node:fs'), cp = require('node:child_process');
+const helper = () => cp.execFileSync(${JSON.stringify(current.node)}, ['--import', ${JSON.stringify(import.meta.resolve("tsx"))}, ${JSON.stringify(cli)}], {
+    stdio: ['ignore', 'pipe', 'inherit', 'ignore', 198], windowsHide: true, timeout: 10000,
+    env: { ...process.env, QUARTERDECK_AGENT_LAB: '1', QUARTERDECK_INSTALLATION_LOCK_FD: '4' }
+}).toString().trim();
+const first = helper();
+const isolation = ${JSON.stringify(join(current.payload, "host/resources/runtime/admission-isolation.node"))};
+const original = fs.readFileSync(isolation);
+fs.appendFileSync(isolation, 'changed');
+const changedModule = helper();
+fs.writeFileSync(isolation, original);
+const receipt = ${JSON.stringify(current.receipt)}, selector = ${JSON.stringify(selector)};
+fs.appendFileSync(receipt, '\\n');
+const selection = JSON.parse(fs.readFileSync(selector));
+selection.receiptSha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(receipt)).digest('hex');
+fs.writeFileSync(selector, JSON.stringify(selection, null, '\\t') + '\\n');
+console.log(JSON.stringify([first, changedModule, helper()]));`;
+		const { stdout } = await execute(dispatcher, ["-e", script], { ...options, timeout: 25_000 });
+		expect(JSON.parse(stdout)).toEqual(["admitted", "installation_changed", "installation_changed"]);
+	}, 30_000);
+
+	it("refuses hard links, redirected ancestors and a mismatched stable watcher", async () => {
+		await select(first);
+		await mutate(first.lock);
+		const alias = join(temporary, "alias");
+		for (const path of [selector, first.receipt, first.host, first.lock, gate, dispatcher, watcher]) {
+			await link(path, alias);
+			try {
+				await refuseLaunch();
+			} finally {
+				await unlink(alias);
+			}
+		}
+		for (const path of [first.payload, dirname(first.receipt)]) {
+			await rename(path, alias);
+			await symlink(alias, path, "junction");
+			try {
+				await refuseLaunch();
+			} finally {
+				await unlink(path);
+				await rename(alias, path);
+			}
+		}
+		// Still a runnable, protocol-compatible PE: a handshake alone is insufficient.
+		await appendFile(watcher, "not the dispatcher");
+		try {
+			await refuseLaunch();
+		} finally {
+			await copyFile(dispatcher, watcher);
+		}
+	}, 30_000);
+
+	it.each([false, true])(
+		"switches only after host and helper exit while protecting a late A lookup (launcher lost=%s)",
+		async (lost) => {
+			await select(first);
+			const dir = await mkdtemp(join(temporary, "signals-"));
+			const signal = (name: string) => writeFile(join(dir, name), "");
+			const observe = (name: string) =>
+				vi.waitFor(
+					async () => {
+						const value = await readFile(join(dir, name), "utf8");
+						expect(value).not.toBe("");
+						return value;
+					},
+					{ timeout: 10_000 },
+				);
+			const common = `
+const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
+const pause = new Int32Array(new SharedArrayBuffer(4)), deadline = Date.now() + 35_000;
+function wait(until) {
+    while (!until()) {
+        if (Date.now() > deadline) process.exit(1);
+        Atomics.wait(pause, 0, 0, 25);
+    }
+}
+function flag(name) { return fs.existsSync(path.join(__dirname, name)); }
+function report(name, body) { fs.writeFileSync(path.join(__dirname, name), body); }
+function check(fd) {
+    if (fs.fstatSync(fd, {bigint:true}).ino !== fs.statSync(process.env.QUARTERDECK_INSTALLATION_LOCK_PATH, {bigint:true}).ino) throw Error('wrong lock');
+}
+`;
+			await writeFile(
+				join(dir, "host.cjs"),
+				`${common}
+check(198);
+const isolation = path.join(path.dirname(process.execPath), 'resources/runtime/admission-isolation.node');
+if (require(isolation) !== 198) throw Error('host admission not isolated');
+check(198);
+report('host', JSON.stringify([process.execPath, process.env.QUARTERDECK_INSTALLATION_ID, process.cwd()]));
+wait(() => flag('quit'));
+process.env.PATH = path.join(path.dirname(process.execPath), 'resources/runtime/bin') + ';' + process.env.PATH;
+for (const name of ['helper', 'survivor']) {
+    cp.spawn(${JSON.stringify(process.execPath)}, [path.join(__dirname, name + '.cjs'), String(process.pid)], {
+        detached:true, windowsHide:true, stdio:name === 'helper' ? ['ignore','ignore','ignore','ignore',198] : 'ignore',
+        env: { ...process.env, QUARTERDECK_INSTALLATION_LOCK_FD: '4', ISOLATION_MODULE: isolation }
+    }).unref();
+}
+`,
+			);
+			await writeFile(
+				join(dir, "helper.cjs"),
+				`${common}
+check(4);
+if (require(process.env.ISOLATION_MODULE) !== 4) throw Error('helper admission not isolated');
+check(4);
+cp.spawn(process.execPath, [path.join(__dirname, 'nested.cjs')], {
+    detached:true, windowsHide:true, stdio:'ignore'
+}).unref();
+wait(() => { try { process.kill(Number(process.argv[2]), 0); return false; } catch (e) { return e.code === 'ESRCH'; } });
+report('helper', 'host exited');
+wait(() => flag('release'));
+`,
+			);
+			await writeFile(
+				join(dir, "nested.cjs"),
+				`${common}
+report('nested', String(process.pid));
+wait(() => flag('finish'));
+`,
+			);
+			await writeFile(
+				join(dir, "survivor.cjs"),
+				`${common}
+report('survivor', String(process.pid));
+wait(() => flag('switched'));
+report('late', cp.execFileSync('node.exe', ['-p', 'process.execPath'], {windowsHide:true, timeout:5000}));
+wait(() => flag('finish'));
+`,
+			);
+			const launch = spawn(dispatcher, [join(dir, "host.cjs")], {
+				windowsHide: true,
+				stdio: "ignore",
+				env: { ...process.env, QUARTERDECK_INSTALLATION_ID: "stale" },
+			});
+			const closed = new Promise<void>((accept) => launch.once("close", () => accept()));
+			try {
+				expect(JSON.parse(await observe("host"))).toEqual([first.host, first.selection.installId, metadata]);
+				if (lost) {
+					expect(launch.kill()).toBe(true);
+					await closed;
+				}
+				await expect(mutate(gate)).rejects.toMatchObject({ code: 76 });
+				await signal("quit");
+				await observe("helper"); // Explicit fd 4 outlives the admitted host.
+				const pid = await observe("survivor"); // This independent descendant got no gate.
+				const prefix = `${basename(first.lock)}.launch-`;
+				const markers = (await readdir(metadata)).filter((name) => name.startsWith(prefix));
+				expect(markers).toHaveLength(1);
+				const job = markers[0].slice(prefix.length);
+				await execute(dispatcher, ["--quarterdeck-test-job-member", job, pid], options);
+				const nested = await observe("nested");
+				await expect(mutate(gate)).rejects.toMatchObject({ code: 76 });
+				await signal("release");
+				await select(second);
+				// Neither the desktop's nor the helper's ordinary child may keep the selector gate.
+				await execute(dispatcher, ["--quarterdeck-test-job-member", job, nested], options);
+				await expect(mutate(first.lock)).rejects.toMatchObject({ code: 76 });
+				await mutate(second.lock);
+				const { stdout } = await execute(
+					dispatcher,
+					["-p", "JSON.stringify([process.execPath, process.env.QUARTERDECK_INSTALLATION_ID])"],
+					options,
+				);
+				expect(JSON.parse(stdout)).toEqual([second.host, second.selection.installId]);
+				await signal("switched");
+				expect((await observe("late")).trim()).toBe(first.node);
+				if (!lost) expect(launch.exitCode).toBeNull();
+			} finally {
+				await Promise.all(["quit", "release", "switched", "finish"].map(signal));
+				await closed;
+			}
+			if (!lost) expect(launch.exitCode).toBe(0);
+			await mutate(first.lock);
+			const records = (await readdir(metadata)).filter((name) => name.includes(".launch-"));
+			for (const lock of [first.lock, second.lock, gate])
+				expect(records.some((name) => name.startsWith(`${basename(lock)}.`))).toBe(false);
+		},
+		50_000,
+	);
+
+	it("losing both monitors leaves only generation evidence, not an inherited generation handle in the host", async () => {
+		const abandoned = await generation(randomUUID());
+		await select(abandoned);
+		const finish = join(temporary, "finish-abandoned");
+		const script = `
+require('node:fs').fstatSync(198);
+setTimeout(() => process.exit(1), 20_000).unref();
+setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(finish)})) process.exit(0); }, 25);
+console.log('HELPER_READY');`;
+		const child = spawn(dispatcher, ["-e", script], {
+			windowsHide: true,
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, QUARTERDECK_TEST_WATCHER: "abandon" },
+		});
+		const exited = new Promise<void>((accept) => child.once("exit", () => accept()));
+		const closed = new Promise<void>((accept) => child.once("close", () => accept()));
+		try {
+			await ready(child);
+			expect(child.kill()).toBe(true);
+			await exited;
+			// A leaked generation handle would be busy (76), not unconfirmed (74).
+			await expect(mutate(abandoned.lock)).rejects.toMatchObject({ code: 74 });
+			await expect(mutate(gate)).rejects.toMatchObject({ code: 76 });
+		} finally {
+			await writeFile(finish, "");
+			await closed;
+		}
+		const prefix = `${basename(abandoned.lock)}.launch-`;
+		const records = (await readdir(metadata)).filter((name) => name.startsWith(prefix));
+		expect(records).toHaveLength(1);
+		const marker = join(metadata, records[0]);
+		const evidence = await readFile(marker);
+		await select(second);
+		await expect(mutate(abandoned.lock)).rejects.toMatchObject({ code: 74 });
+		await mutate(second.lock);
+		expect(await readFile(marker)).toEqual(evidence);
+	}, 30_000);
+});
 
 describe.skipIf(process.platform !== "win32")("native Windows installation admission", () => {
 	beforeAll(async () => {
@@ -382,7 +841,41 @@ process.exit(79);`;
 		const metadata = join(local, "Quarterdeck", "installation");
 		await mkdir(app, { recursive: true });
 		await ensurePrivateDirectory(metadata);
+		// The installed probe requires a selected dispatcher; an unowned launcher
+		// in Programs must not be executed, even when the admission lock exists.
+		const installId = randomUUID();
+		const receipt = join(metadata, "generations", installId, "receipt.json");
+		await mkdir(dirname(receipt), { recursive: true });
+		const host = join(app, "versions", installId, "app", "host", "Quarterdeck.exe");
+		await mkdir(dirname(host), { recursive: true });
+		await writeFile(host, "synthetic host");
 		await copyFile(executable, join(app, "Quarterdeck.exe"));
+		await copyFile(executable, join(app, "Quarterdeck-watch.exe"));
+		await writeFile(
+			receipt,
+			JSON.stringify({
+				schemaVersion: 2,
+				managedBy: "quarterdeck-npm",
+				installId,
+				source: "local",
+				version: "1.0.0",
+				appPath: app,
+				owner: {
+					kind: "link",
+					packageRoot: root,
+					packageSlot: join(root, "node_modules/quarterdeck"),
+					prefix: root,
+				},
+			}),
+		);
+		const selection = {
+			schemaVersion: 3,
+			installId,
+			receiptSha256: await desktopFileSha256(receipt),
+			dispatcherSha256: await desktopFileSha256(executable),
+			hostSha256: await desktopFileSha256(host),
+		};
+		await writeFile(join(metadata, "managed-installation.json"), `${JSON.stringify(selection, null, "\t")}\n`);
 		const lock = join(metadata, "admission.lock");
 		const { child, exited, stop } = launchSurvivor(lock, false);
 		try {
@@ -517,27 +1010,44 @@ await assertWindowsLinkAdmissionAvailable({userHome: ${JSON.stringify(root)}});`
 		await shortcutOperation("remove");
 	});
 
-	it.each(["QuarterdeckHost.exe", "host/Quarterdeck.exe"])(
-		"repairs a Quarterdeck shortcut retargeted to %s",
-		async (hostPath) => {
-			const bootstrap = join(root, "Quarterdeck.exe");
-			const host = join(root, hostPath);
-			const shortcut = join(root, "Retargeted Quarterdeck.lnk");
-			await copyFile(executable, bootstrap);
-			await ensurePrivateDirectory(join(root, "host"));
-			await copyFile(executable, host);
-			const run = (operation: string, target: string) =>
-				execute(executable, ["--quarterdeck-test-shortcut", operation, target, shortcut], {
-					timeout: 10_000,
-					windowsHide: true,
-				});
-			await run("install", host);
-			await expect(run("check", bootstrap)).rejects.toMatchObject({ code: 73 });
-			await run("install", bootstrap);
-			await run("check", bootstrap);
-			await run("remove", bootstrap);
-		},
-	);
+	it.each([
+		"QuarterdeckHost.exe",
+		"host/Quarterdeck.exe",
+		"versions/fea80151-1f77-46b8-8602-7308b6f47ff6/app/Quarterdeck.exe",
+		"versions/fea80151-1f77-46b8-8602-7308b6f47ff6/app/host/Quarterdeck.exe",
+	])("repairs a Quarterdeck shortcut retargeted to %s", async (hostPath) => {
+		const bootstrap = join(root, "Quarterdeck.exe");
+		const host = join(root, hostPath);
+		const shortcut = join(root, "Retargeted Quarterdeck.lnk");
+		await copyFile(executable, bootstrap);
+		await mkdir(dirname(host), { recursive: true });
+		await copyFile(executable, host);
+		const run = (operation: string, target: string) =>
+			execute(executable, ["--quarterdeck-test-shortcut", operation, target, shortcut], {
+				timeout: 10_000,
+				windowsHide: true,
+			});
+		await run("install", host);
+		await expect(run("check", bootstrap)).rejects.toMatchObject({ code: 73 });
+		await run("install", bootstrap);
+		await run("check", bootstrap);
+		await run("remove", bootstrap);
+	});
+
+	it("does not adopt an unrelated shortcut beneath versions", async () => {
+		const bootstrap = join(root, "Quarterdeck.exe");
+		const target = join(root, "versions/not-an-install-id/app/Quarterdeck.exe");
+		const shortcut = join(root, "Unowned Quarterdeck.lnk");
+		await mkdir(dirname(target), { recursive: true });
+		await copyFile(executable, target);
+		await copyFile(executable, bootstrap);
+		const run = (operation: string, path: string) =>
+			execute(executable, ["--quarterdeck-test-shortcut", operation, path, shortcut], { windowsHide: true });
+		await run("install", target);
+		await expect(run("install", bootstrap)).rejects.toMatchObject({ code: 73 });
+		await run("remove", bootstrap);
+		await run("check", target);
+	});
 
 	it("hands updates to Explorer outside the application job or refuses on the hosted ARM64 desktop", async () => {
 		let expectRefusal = false;

@@ -17,7 +17,7 @@ import {
 	setQuarterdeckRuntimePort,
 } from "./core";
 import { WINDOWS_SHUTDOWN_LIMIT_MS } from "./core/windows-process-timing.js";
-import { validateDesktopNativeAdmission } from "./desktop-install/index.js";
+import { admitDesktopHelper } from "./desktop-install/helper-admission.js";
 import { launchDesktop } from "./desktop-launcher.js";
 import { createDesktopRuntimeDiagnosticsIngestor } from "./diagnostics/desktop-diagnostics.js";
 import { readLaunchEnvironment } from "./launch-environment.js";
@@ -25,6 +25,7 @@ import { resolveInternalRuntimeHost, resolveLaunchPolicy } from "./launch-policy
 import { DesktopRuntimeChannel } from "./server/desktop-runtime-channel";
 import { classifyDesktopStartupFailure } from "./server/desktop-startup-failure.js";
 import { startAdmittedRuntime } from "./server/runtime-launch";
+import { RuntimeStartupCleanupError } from "./server/runtime-startup-cleanup.js";
 
 interface CliOptions {
 	nativeUiAvailable: boolean;
@@ -148,7 +149,7 @@ async function applyRuntimePortOption(portOption: CliOptions["port"]): Promise<n
 
 async function runMainCommand(options: CliOptions): Promise<void> {
 	if (process.env.QUARTERDECK_DESKTOP_CHILD === "1" || process.env.QUARTERDECK_INSTALLATION_LOCK_FD !== undefined) {
-		await validateDesktopNativeAdmission({ synthetic: process.env.QUARTERDECK_AGENT_LAB === "1" });
+		await admitDesktopHelper();
 	}
 	const desktop = process.env.QUARTERDECK_DESKTOP_CHILD === "1" ? new DesktopRuntimeChannel() : null;
 	const desktopStartup = desktop ? await desktop.startup : null;
@@ -170,6 +171,8 @@ async function runMainCommand(options: CliOptions): Promise<void> {
 			const failure = classifyDesktopStartupFailure(error);
 			await desktop.fail(failure.code, failure.message);
 		}
+		// A bounded failure is not permission to cut off the original rollback.
+		if (error instanceof RuntimeStartupCleanupError) await error.completion;
 		throw error;
 	});
 	if (desktop) {
@@ -281,7 +284,7 @@ function createProgram(): Command {
 			throw new Error("Launch mode options cannot be combined with subcommands.");
 		}
 		if (actionCommand.name() === "recover" && process.env.QUARTERDECK_INSTALLATION_LOCK_FD !== undefined) {
-			await validateDesktopNativeAdmission({ synthetic: process.env.QUARTERDECK_AGENT_LAB === "1" });
+			await admitDesktopHelper();
 		}
 	});
 

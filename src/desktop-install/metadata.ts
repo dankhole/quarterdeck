@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
 	DESKTOP_RESOURCE_PATHS,
 	desktopResourcePathsForPlatform,
+	WINDOWS_ADMISSION_ISOLATION_PATH,
 	WINDOWS_CREDENTIAL_HELPER_PATH,
 } from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { DesktopInstallationError } from "./errors.js";
@@ -150,6 +151,7 @@ export function validateDesktopReleaseManifest(
 		manifest.channel !== (stable ? "stable" : "preview") ||
 		desktopResourcePathsForPlatform(platform, {
 			legacyWindows: !manifest.checksums[WINDOWS_CREDENTIAL_HELPER_PATH],
+			legacyAdmissionIsolation: !manifest.checksums[WINDOWS_ADMISSION_ISOLATION_PATH],
 		}).some((path) => !manifest.checksums[path])
 	) {
 		throw new DesktopInstallationError(

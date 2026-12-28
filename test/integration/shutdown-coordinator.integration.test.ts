@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeBoardData, RuntimeTaskSessionSummary } from "../../src/core";
 import { installRuntimeProcessLaunchAdmission } from "../../src/core/runtime-process-launch-admission";
 import { shutdownRuntimeServer } from "../../src/server";
-import { loadProjectState, saveProjectState } from "../../src/state";
+import { loadProjectContext, loadProjectState, loadSavedProjectStateById, saveProjectState } from "../../src/state";
 import type { TerminalSessionManager } from "../../src/terminal";
 import { initGitRepository } from "../utilities/git-env";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
@@ -153,6 +153,46 @@ describe("shutdown coordinator integration", { concurrent: false }, () => {
 		});
 	}, 30_000);
 
+	it("keeps shutdown sessions with their indexed project when its folder is redirected to another project", async () => {
+		await withTemporaryHome(async () => {
+			const sandbox = createTempDir("quarterdeck-shutdown-redirect-");
+			try {
+				const originalPath = join(sandbox.path, "original");
+				const otherPath = join(sandbox.path, "other");
+				mkdirSync(originalPath);
+				mkdirSync(otherPath);
+				const original = await loadProjectContext(originalPath, { folderOnly: true });
+				const other = await loadProjectContext(otherPath, { folderOnly: true });
+				await saveProjectState(originalPath, {
+					board: createBoard({ inProgress: ["task"] }),
+					sessions: { task: { ...createSession("task", "running"), resumeSessionId: "original-chat" } },
+				});
+				const otherSaved = await saveProjectState(otherPath, {
+					board: createBoard({ review: ["task"] }),
+					sessions: { task: { ...createExplicitlyStoppedSession("task"), resumeSessionId: "other-chat" } },
+				});
+				renameSync(originalPath, join(sandbox.path, "moved"));
+				symlinkSync(otherPath, originalPath, process.platform === "win32" ? "junction" : "dir");
+
+				const shutdown = await shutdownRuntimeServer({
+					projectRegistry: { listManagedProjects: () => [] },
+					warn: vi.fn(),
+					closeRuntimeServer: async () => {},
+				});
+				expect(await shutdown.completion).toMatchObject({ status: "clean" });
+				expect((await loadSavedProjectStateById(original.projectId))?.sessions.task).toMatchObject({
+					resumeSessionId: "original-chat",
+					reviewReason: "interrupted",
+					pid: null,
+					startupRecoveryRequired: true,
+				});
+				expect((await loadSavedProjectStateById(other.projectId))?.sessions).toEqual(otherSaved.sessions);
+			} finally {
+				sandbox.cleanup();
+			}
+		});
+	});
+
 	it("preserves cards in their columns and marks sessions interrupted on shutdown", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-shutdown-scope-");
@@ -183,10 +223,15 @@ describe("shutdown coordinator integration", { concurrent: false }, () => {
 				const indexedSaved = await saveProjectState(indexedProjectPath, {
 					board: createBoard({
 						inProgress: ["indexed-missing-session"],
-						review: ["indexed-awaiting-review"],
+						review: ["indexed-awaiting-review", "indexed-explicit-stopped"],
 					}),
 					sessions: {
 						"indexed-awaiting-review": createSession("indexed-awaiting-review", "awaiting_review"),
+						"indexed-explicit-stopped": {
+							...createExplicitlyStoppedSession("indexed-explicit-stopped"),
+							resumeSessionId: "preserved-but-stopped",
+							startupRecoveryRequired: false,
+						},
 					},
 					expectedRevision: indexedInitial.revision,
 				});
@@ -319,7 +364,16 @@ describe("shutdown coordinator integration", { concurrent: false }, () => {
 				const indexedReview = indexedAfter.board.columns.find((column) => column.id === "review")?.cards ?? [];
 				const indexedTrash = indexedAfter.board.columns.find((column) => column.id === "trash")?.cards ?? [];
 				expect(indexedInProgress.map((card) => card.id)).toEqual(["indexed-missing-session"]);
-				expect(indexedReview.map((card) => card.id)).toEqual(["indexed-awaiting-review"]);
+				expect(indexedReview.map((card) => card.id)).toEqual([
+					"indexed-awaiting-review",
+					"indexed-explicit-stopped",
+				]);
+				expect(indexedAfter.sessions["indexed-explicit-stopped"]).toMatchObject({
+					pid: null,
+					reviewReason: "interrupted",
+					resumeSessionId: "preserved-but-stopped",
+				});
+				expect(indexedAfter.sessions["indexed-explicit-stopped"]?.startupRecoveryRequired).not.toBe(true);
 				expect(indexedTrash).toEqual([]);
 				// awaiting_review with terminal review reason ("hook") is preserved.
 				expect(indexedAfter.sessions["indexed-awaiting-review"]?.state).toBe("awaiting_review");

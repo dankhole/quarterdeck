@@ -352,13 +352,13 @@ export class RuntimeDiagnostics {
 		);
 	}
 
-	async markFailed(error: unknown): Promise<void> {
+	async markFailed(error: unknown, phase?: "startup"): Promise<void> {
 		const errorClass = getDiagnosticErrorClass(error);
 		const descriptor = this.instance.getDescriptor();
 		const event =
 			descriptor.processKind === "desktop"
 				? "desktop.recorder_failed"
-				: descriptor.status === "starting"
+				: phase === "startup" || descriptor.status === "starting"
 					? "runtime.startup_failed"
 					: "runtime.shutdown_failed";
 		const reason =
@@ -383,6 +383,7 @@ export class RuntimeDiagnostics {
 		);
 		await this.recorder.flush();
 		await this.instance.markFailed(errorClass);
+		this.failed = true;
 	}
 
 	async fail(error: unknown): Promise<void> {
@@ -399,7 +400,7 @@ export class RuntimeDiagnostics {
 		this.closed = true;
 		const desktop = this.instance.getDescriptor().processKind === "desktop";
 		this.recordEvent(desktop ? "desktop.recorder_closing" : "runtime.recorder_closing", {}, {}, { essential: true });
-		await this.instance.markStopping().catch(() => undefined);
+		if (!this.failed) await this.instance.markStopping().catch(() => undefined);
 		this.recordEvent(desktop ? "desktop.recorder_closed" : "runtime.recorder_closed", {}, {}, { essential: true });
 		this.disposeProvidersAndCapabilities();
 		await this.recorder.close();

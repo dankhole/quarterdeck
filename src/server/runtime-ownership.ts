@@ -379,27 +379,33 @@ async function syncDirectory(path: string): Promise<void> {
 }
 
 /** Publishes complete bytes with an atomic, non-replacing hard link. */
-async function publishExclusive(path: string, value: unknown): Promise<boolean> {
+async function publishExclusive(
+	path: string,
+	value: unknown,
+	createLink: (temporary: string, destination: string) => void | Promise<void> = link,
+): Promise<boolean> {
 	const temporary = join(dirname(path), `.${randomUUID()}.tmp`);
 	const file = await open(temporary, "wx", 0o600);
 	try {
-		await file.writeFile(`${JSON.stringify(value)}\n`, "utf8");
-		await file.sync();
-	} finally {
-		await file.close();
-	}
-	try {
-		await link(temporary, path);
+		try {
+			await file.writeFile(`${JSON.stringify(value)}\n`, "utf8");
+			await file.sync();
+		} finally {
+			await file.close();
+		}
+		try {
+			await createLink(temporary, path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+			if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes((error as NodeJS.ErrnoException).code ?? ""))
+				throw new RuntimeOwnershipError(
+					"unsupported_filesystem",
+					"Runtime ownership requires atomic hard links on a local filesystem.",
+				);
+			throw error;
+		}
 		await syncDirectory(dirname(path));
 		return true;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-		if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes((error as NodeJS.ErrnoException).code ?? ""))
-			throw new RuntimeOwnershipError(
-				"unsupported_filesystem",
-				"Runtime ownership requires atomic hard links on a local filesystem.",
-			);
-		throw error;
 	} finally {
 		await unlink(temporary).catch(() => undefined);
 	}
@@ -471,11 +477,20 @@ function sameFile(left: Stats, right: Stats): boolean {
 	return left.dev === right.dev && left.ino === right.ino && right.isFile();
 }
 
+function matchesPublication(path: string, file: Stats, claim: RuntimeOwnershipClaim): boolean {
+	const current = lstatSync(path);
+	return (
+		sameFile(file, current) &&
+		current.size <= MAX_CLAIM_BYTES &&
+		readFileSync(path, "utf8") === `${JSON.stringify(claim)}\n`
+	);
+}
+
 export class RuntimeOwnershipLease {
 	readonly canonicalStateHome: string;
 	readonly generation: string;
 	readonly bootIdentity: string | null;
-	private closed = false;
+	private releaseStarted = false;
 	private lost = false;
 	private monitor: NodeJS.Timeout;
 	private descriptor: RuntimeOwnerDescriptor | null;
@@ -484,6 +499,7 @@ export class RuntimeOwnershipLease {
 	private persistQueue = Promise.resolve();
 	private custodyMarked = false;
 	private releasePromise: Promise<void> | null = null;
+	private linkedRelease: Stats | null = null;
 
 	constructor(
 		private readonly claim: RuntimeOwnershipClaim,
@@ -503,8 +519,16 @@ export class RuntimeOwnershipLease {
 		this.monitor.unref();
 	}
 
+	private loseOwnership(): void {
+		if (this.lost) return;
+		this.lost = true;
+		clearInterval(this.monitor);
+		this.onOwnershipLost();
+	}
+
+	/** Ordinary access ends permanently when release starts, even if publication needs a retry. */
 	isCurrent(): boolean {
-		if (this.closed || this.lost) return false;
+		if (this.releaseStarted || this.lost) return false;
 		try {
 			const root = rootPath(this.canonicalStateHome);
 			if (
@@ -522,9 +546,7 @@ export class RuntimeOwnershipLease {
 			}
 			return true;
 		} catch {
-			this.lost = true;
-			clearInterval(this.monitor);
-			this.onOwnershipLost();
+			this.loseOwnership();
 			return false;
 		}
 	}
@@ -582,16 +604,64 @@ export class RuntimeOwnershipLease {
 		return this.persistQueue;
 	}
 
+	private assertReleaseTarget(root: string, path: string): void {
+		for (const directory of [root, join(root, "successors"), dirname(path)]) {
+			if (!lstatSync(directory).isDirectory())
+				throw new RuntimeOwnershipError("invalid_claim", "Invalid runtime ownership storage.");
+		}
+		if (
+			this.lost ||
+			!sameFile(this.firstFile, lstatSync(join(root, "first-owner.json"))) ||
+			!matchesPublication(this.claimPath, this.claimFile, this.claim) ||
+			(!this.linkedRelease && lstatSync(successorPath(root, this.generation), { throwIfNoEntry: false }))
+		) {
+			this.loseOwnership();
+			throw new RuntimeOwnershipError("ownership_lost", "Runtime no longer owns this state home.");
+		}
+		// A successor can legitimately appear as soon as the link is visible.
+		// Only our exact, already-linked marker can finish durability in that case.
+		if (this.linkedRelease && !matchesPublication(path, this.linkedRelease, this.claim))
+			throw new RuntimeOwnershipError("invalid_claim", "Runtime ownership release evidence changed.");
+	}
+
+	private async publishRelease(retry: boolean): Promise<void> {
+		await this.persistQueue.catch(() => undefined);
+		const root = rootPath(this.canonicalStateHome);
+		const path = releasePath(root, this.generation);
+		this.assertReleaseTarget(root, path);
+		if (this.linkedRelease) {
+			await syncDirectory(dirname(path));
+		} else {
+			if (retry) {
+				// The access monitor stopped at the first attempt. Re-establish that
+				// this generation is still reachable at the tip of the immutable chain.
+				const current = await readCurrentClaim(this.canonicalStateHome, this.claim.hostIdentity);
+				if (current?.path !== this.claimPath || current.claim.generation !== this.generation || current.released)
+					throw new RuntimeOwnershipError("invalid_claim", "Runtime ownership release target changed.");
+			}
+			const published = await publishExclusive(path, this.claim, (temporary, destination) => {
+				const staged = lstatSync(temporary);
+				// No yield between the final ownership check and irreversible publication.
+				this.assertReleaseTarget(root, path);
+				linkSync(temporary, destination);
+				this.linkedRelease = staged;
+			});
+			if (!published)
+				throw new RuntimeOwnershipError("invalid_claim", "Unexpected runtime ownership release evidence.");
+		}
+		this.assertReleaseTarget(root, path);
+	}
+
 	/** Caller must already have drained writes, owned processes, and server closure. */
 	release(): Promise<void> {
 		if (this.releasePromise) return this.releasePromise;
-		this.releasePromise = (async () => {
-			this.assertCurrent();
-			this.closed = true;
-			clearInterval(this.monitor);
-			await this.persistQueue.catch(() => undefined);
-			await publishExclusive(releasePath(rootPath(this.canonicalStateHome), this.generation), this.claim);
-		})();
+		const retry = this.releaseStarted;
+		this.releaseStarted = true;
+		clearInterval(this.monitor);
+		this.releasePromise = this.publishRelease(retry).catch((error: unknown) => {
+			this.releasePromise = null;
+			throw error;
+		});
 		return this.releasePromise;
 	}
 }

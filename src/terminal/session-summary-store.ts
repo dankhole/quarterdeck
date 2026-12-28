@@ -86,6 +86,11 @@ export function hasMeaningfulSessionSummaryChange(
 	return false;
 }
 
+interface SessionShutdownOptions {
+	forceInterruptedTaskIds?: ReadonlySet<string>;
+	stoppingTaskIds?: ReadonlySet<string>;
+}
+
 export interface SessionSummaryStore {
 	// Reads
 	getSummary(taskId: string): RuntimeTaskSessionSummary | null;
@@ -121,10 +126,7 @@ export interface SessionSummaryStore {
 	): RuntimeTaskSessionSummary | null;
 
 	// Bulk operations
-	markAllInterrupted(
-		activeTaskIds: string[],
-		options?: { forceInterruptedTaskIds?: ReadonlySet<string> },
-	): RuntimeTaskSessionSummary[];
+	markAllInterrupted(activeTaskIds: string[], options?: SessionShutdownOptions): RuntimeTaskSessionSummary[];
 
 	// Recovery
 	recoverStaleSession(taskId: string): RuntimeTaskSessionSummary | null;
@@ -578,10 +580,7 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 
 	// ── Bulk operations ───────────────────────────────────────────────────
 
-	markAllInterrupted(
-		activeTaskIds: string[],
-		options?: { forceInterruptedTaskIds?: ReadonlySet<string> },
-	): RuntimeTaskSessionSummary[] {
+	markAllInterrupted(activeTaskIds: string[], options?: SessionShutdownOptions): RuntimeTaskSessionSummary[] {
 		const results: RuntimeTaskSessionSummary[] = [];
 		for (const taskId of activeTaskIds) {
 			const entry = this.entries.get(taskId);
@@ -598,7 +597,11 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 				entry.reviewReason !== null &&
 				entry.reviewReason !== "unconfirmed" &&
 				!options?.forceInterruptedTaskIds?.has(taskId);
-			const startupRecoveryRequired = deriveStartupRecoveryPolicy(entry).required;
+			// A stopping PTY isn't an open chat. Ignore its lingering PID, but
+			// keep an existing handoff if shutdown itself is repeated.
+			const startupRecoveryRequired = deriveStartupRecoveryPolicy(
+				options?.stoppingTaskIds?.has(taskId) ? { ...entry, pid: null } : entry,
+			).required;
 			const updated = this.update(
 				taskId,
 				preserveReviewState

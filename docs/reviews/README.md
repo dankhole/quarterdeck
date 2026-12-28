@@ -244,4 +244,5 @@ For a later review or fix pass, reconcile the recorded baseline with the working
 
 ## Other dated reports
 
+- [Windows lifecycle review (2026-12-27)](./2026-12-27-windows-lifecycle.md): startup rollback, process custody, relinking, and a proposed move to immutable installations.
 - [Hot-path performance audit (2026-10-23)](./2026-10-23-hot-path-performance.md): hook delivery, session persistence, progress preview, board rendering, and lock contention.

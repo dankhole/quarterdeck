@@ -20,9 +20,11 @@ import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
+import { desktopFileSha256 } from "../../src/desktop-install/files.js";
 import type { DesktopInstallation } from "../../src/desktop-install/index.js";
 import { desktopBootstrapPath } from "../../src/desktop-install/layout.js";
 import { desktopVersionSchema } from "../../src/desktop-install/receipt.js";
+import { readWindowsSelection, windowsSelectorSha256 } from "../../src/desktop-install/windows-selection.js";
 import { desktopEnvironmentPath } from "./helper-path.js";
 import {
 	captureUpdateCommand,
@@ -36,7 +38,7 @@ import {
 	npmUpdateRetryCommand,
 	readNpmVersion,
 	shellArgument,
-	updateEnvironment,
+	updateMetadataRoot,
 	validateUpdateDirectory,
 	verifyNpmUpdateOwner,
 } from "./npm-update-worker.js";
@@ -140,7 +142,10 @@ async function resolveToolchain(
 		throw new NpmUpdateCheckError("The desktop launch PATH does not select a standard external npm installation.");
 	const npmVersion = await readNpmVersion(npmPath);
 	if (Number(npmVersion.split(".")[0]) < 10) throw new NpmUpdateCheckError("External npm 10 or newer is required.");
-	const environment = updateEnvironment(options.environment, nodePath);
+	const environment = await externalUpdateEnvironment(options.environment, {
+		node: { path: nodePath },
+		installation: options.installation,
+	});
 	const nodeVersion = await captureUpdateCommand(nodePath, ["--version"], environment);
 	const version = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(nodeVersion);
 	if (
@@ -171,6 +176,12 @@ async function allocateDirectory(options: PrepareNpmUpdateOptions, temporaryRoot
 	// Darwin's per-user TMPDIR is often too long for a Unix-domain socket (104 bytes).
 	const temporary = await realpath(temporaryRoot ?? (process.platform === "darwin" ? "/private/tmp" : tmpdir()));
 	const root = join(temporary, `quarterdeck-npm-updates-${process.getuid?.() ?? "user"}`);
+	const protectedRoots = await Promise.all([
+		realpath(options.installation.appPath),
+		realpath(options.installation.owner.packageRoot),
+	]);
+	if (protectedRoots.some((path) => isWithin(path, root)))
+		throw new NpmUpdateCheckError("The temporary handoff directory is inside the installation being replaced.");
 	await mkdir(root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "EEXIST") throw error;
 	});
@@ -186,12 +197,6 @@ async function allocateDirectory(options: PrepareNpmUpdateOptions, temporaryRoot
 	if (process.platform !== "win32" && Buffer.byteLength(join(directory, "control.sock")) >= 104) {
 		await cleanupNpmUpdateDirectory(directory);
 		throw new NpmUpdateCheckError("The private update handoff path is too long for macOS IPC.");
-	}
-	if (
-		[options.installation.appPath, options.installation.owner.packageRoot].some((path) => isWithin(path, directory))
-	) {
-		await cleanupNpmUpdateDirectory(directory);
-		throw new NpmUpdateCheckError("The temporary handoff directory is inside the installation being replaced.");
 	}
 	return directory;
 }
@@ -212,18 +217,36 @@ export async function prepareNpmUpdate(
 			throw new NpmUpdateCheckError("This installation cannot use an app-driven npm update.");
 		const tools = await resolveToolchain(options);
 		const windows = process.platform === "win32";
+		const { physicalAppPath } = options.installation;
+		const selection =
+			physicalAppPath === undefined
+				? undefined
+				: await readWindowsSelection(updateMetadataRoot(options.installation));
+		if (
+			physicalAppPath !== undefined &&
+			(!selection || windowsSelectorSha256(selection) !== options.installation.windowsSelectorSha256)
+		)
+			throw new NpmUpdateCheckError(
+				"The selected Windows installation changed since launch. Reopen the verified pair before updating.",
+			);
 		const request = npmUpdateRequestSchema.parse({
 			schemaVersion: 1,
 			token: randomBytes(32).toString("hex"),
 			createdAt: Date.now(),
 			parentPid: options.parentPid ?? process.pid,
-			windowsLauncherPid: windows ? (services.windowsLauncherPid ?? process.ppid) : null,
+			windowsLauncherPid: windows && !selection ? (services.windowsLauncherPid ?? process.ppid) : null,
 			authorizationTimeoutMs: services.authorizationTimeoutMs ?? 300_000,
 			parentExitTimeoutMs: services.parentExitTimeoutMs ?? 60_000,
 			// Full signed-app status includes hashing and macOS signature/Gatekeeper verification.
 			verificationTimeoutMs: services.verificationTimeoutMs ?? 300_000,
 			installation: {
 				appPath: options.installation.appPath,
+				physicalAppPath,
+				selection,
+				legacyLauncherSha256:
+					windows && !selection
+						? await desktopFileSha256(join(options.installation.appPath, "Quarterdeck.exe"))
+						: undefined,
 				receiptPath: options.installation.receiptPath,
 				installId: options.installation.installId,
 				version: options.installation.version,
@@ -273,6 +296,7 @@ export async function prepareNpmUpdate(
 				z.strictObject({ kind: z.literal("hello"), token: z.literal(request.token) }).parse(await admitted.next());
 				await admitted.send({
 					kind: "environment",
+					expectedWindowsSelection: request.installation.selection,
 					environment: Object.fromEntries(
 						Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined),
 					),
@@ -357,7 +381,7 @@ export async function prepareNpmUpdate(
 							? async (path: string) => {
 									await new Promise<void>((accept, reject) =>
 										execFile(
-											desktopBootstrapPath(options.installation.appPath, "win32"),
+											desktopBootstrapPath(physicalAppPath ?? options.installation.appPath, "win32"),
 											["--quarterdeck-update-window", path],
 											{ windowsHide: true, timeout: 10000, maxBuffer: 4096 },
 											(error) => (error ? reject(error) : accept()),

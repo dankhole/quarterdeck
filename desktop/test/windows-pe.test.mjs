@@ -44,6 +44,11 @@ describe("Windows desktop artifact admission", () => {
 		const windows = desktopResourcePathsForPlatform("win32");
 		const mac = desktopResourcePathsForPlatform("darwin");
 		expect(windows).toContain("runtime/installation-admission.exe");
+		expect(windows).toContain("runtime/admission-isolation.node");
+		expect(mac).not.toContain("runtime/admission-isolation.node");
+		expect(desktopResourcePathsForPlatform("win32", { legacyAdmissionIsolation: true })).toEqual(
+			windows.filter((file) => file !== "runtime/admission-isolation.node"),
+		);
 		expect(windows).toContain("runtime/bin/node.exe");
 		expect(windows).not.toContain("runtime/bin/nodeHost.exe");
 		expect(windows).not.toContain("runtime/bin/node");

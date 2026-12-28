@@ -22,6 +22,8 @@ import {
 	prepareDesktopSessionRecovery,
 } from "../../../scripts/agent-lab/desktop-session-recovery";
 import { runDesktopSmoke } from "../../../scripts/agent-lab/desktop-smoke";
+import { finishWindowsDesktopLifecycle } from "../../../scripts/agent-lab/desktop-windows-fixture";
+import { exerciseWindowsTaskRelaunch } from "../../../scripts/agent-lab/desktop-windows-task-relaunch";
 
 const mocks = vi.hoisted(() => {
 	const taskStatus = { waitFor: vi.fn(async () => {}) };
@@ -79,6 +81,13 @@ vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
 	withDesktopDeadline: <T>(promise: Promise<T>) => promise,
 }));
 vi.mock("../../../scripts/agent-lab/desktop-fixture", () => ({ prepareDesktopLabFixture: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-windows-custody", () => ({ proveWindowsChromiumCustody: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-windows-fixture", () => ({
+	assertWindowsDesktopInUse: vi.fn(),
+	finishWindowsDesktopLifecycle: vi.fn(),
+}));
+vi.mock("../../../scripts/agent-lab/desktop-windows-survivor", () => ({ prepareWindowsGenerationSurvivor: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-windows-task-relaunch", () => ({ exerciseWindowsTaskRelaunch: vi.fn() }));
 vi.mock("../../../scripts/agent-lab/desktop-compare-window", async (importOriginal) => ({
 	...(await importOriginal<typeof compareWindowModule>()),
 	exerciseDesktopCompareWindow: vi.fn(async () => {}),
@@ -170,6 +179,61 @@ async function createFixture(): Promise<DesktopLabFixture> {
 		},
 	};
 }
+
+describe("hidden Windows task relaunch routing", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it.each([
+		{ showWindow: true },
+		{ includeAgent: false },
+		{ agentMode: "real-codex" as const },
+		{ agentMode: "real-claude" as const },
+		{ mainLoss: true },
+		{ taskWorkspace: true },
+		{ appearance: true },
+		{ windowsTerminalFocus: true },
+		{ sessionRecovery: true },
+		{ reviewTask: true },
+	])("rejects incompatible options before fixture or account access: %j", async (options) => {
+		await expect(runDesktopSmoke({ appPath: "unused", windowsTaskRelaunch: true, ...options })).rejects.toThrow(
+			"--windows-task-relaunch requires",
+		);
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+
+	it.skipIf(process.platform === "win32")("rejects a non-Windows host", async () => {
+		await expect(runDesktopSmoke({ appPath: "unused", windowsTaskRelaunch: true })).rejects.toThrow(
+			"--windows-task-relaunch requires",
+		);
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+
+	it.skipIf(process.platform !== "win32")("uses only the relaunch path and stops the last SDK owner", async () => {
+		fixture = await createFixture();
+		vi.mocked(prepareDesktopLabFixture).mockResolvedValue(fixture);
+		const last = { ...fixture, manifest: { ...fixture.manifest, mainPid: 50004 } };
+		const finalStop = vi.fn();
+		vi.mocked(exerciseWindowsTaskRelaunch).mockImplementationOnce(async (_page, driver, options) => {
+			const replacement = Object.assign(Object.create(driver), { fixture: last, stop: finalStop });
+			options.setCleanupOwner(replacement);
+		});
+		try {
+			await runDesktopSmoke({ appPath: "unused", windowsTaskRelaunch: true, keepTemp: true });
+			expect(exerciseWindowsTaskRelaunch).toHaveBeenCalledOnce();
+			expect(mocks.driver.prepareFixture).not.toHaveBeenCalled();
+			expect(mocks.driver.app.evaluate).not.toHaveBeenCalled();
+			expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
+			expect(exerciseDesktopMainLoss).not.toHaveBeenCalled();
+			expect(exerciseDesktopSessionRecovery).not.toHaveBeenCalled();
+			expect(finalStop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
+			expect(finishWindowsDesktopLifecycle).toHaveBeenCalledExactlyOnceWith(last, expect.any(Function));
+		} finally {
+			await rm(fixture.config.tempRoot, { recursive: true, force: true });
+		}
+	});
+});
 
 describe.skipIf(process.platform !== "win32")("Windows real-provider admission", () => {
 	it.each([

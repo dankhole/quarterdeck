@@ -16,10 +16,11 @@ import {
 } from "../../src/core/api/desktop-runtime-protocol.js";
 import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../../src/core/api/runtime-protocol.js";
 import type { RuntimeShutdownOutcome } from "../../src/core/api/runtime-shutdown.js";
+import { WINDOWS_SHUTDOWN_LIMIT_MS } from "../../src/core/windows-process-timing.js";
 import type { DesktopHostEffectIdentity } from "./desktop-host-effects.js";
 import type { DesktopInstallationAdmission } from "./installation-preflight.js";
 import type { DesktopRuntimeLaunchConfig } from "./launch-config.js";
-import { sanitizeDesktopHelperEnvironment } from "./launch-environment.js";
+import { desktopHelperAdmissionEnvironment, sanitizeDesktopHelperEnvironment } from "./launch-environment.js";
 import { DesktopRecoveryHelper, type DesktopRecoveryHelperResult } from "./recovery-helper.js";
 import type { RuntimeBundle } from "./runtime-bundle.js";
 import { runtimeOrigin } from "./security-policy.js";
@@ -41,19 +42,30 @@ export interface RuntimeSupervisorOptions {
 	spawnChild?: (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
 	onEvidence: (evidence: RuntimeSupervisorEvidence) => void;
 	onUnexpectedExit: () => void;
+	onLateCleanExit?: () => void;
 	onPrivateMessage?: (message: unknown, sender: ChildProcess) => void;
+}
+
+// A UI deadline expires only the waiter. Keep one authenticated request and at
+// most one bounded wait, even across repeated Quit attempts on a stuck helper.
+interface ShutdownAttempt {
+	waiter?: {
+		response: Promise<RuntimeShutdownOutcome>;
+		finish: (outcome: RuntimeShutdownOutcome) => void;
+	};
 }
 
 interface ChildGeneration {
 	child: ChildProcess;
 	startupId: string;
+	startupPending: boolean;
 	clientToken: string;
 	ready: DesktopReadyMessage | null;
 	cleanupOwnership: DesktopReadyMessage["ownership"] | null;
 	recoveryRefused: boolean;
 	exited: boolean;
 	exit: Promise<number | null>;
-	shutdown: Promise<RuntimeShutdownOutcome> | null;
+	shutdown: ShutdownAttempt | null;
 	shutdownOutcome: RuntimeShutdownOutcome | null;
 	persistenceSettled: boolean;
 	diagnosticsSending: boolean;
@@ -69,6 +81,9 @@ export interface SupervisedRuntime {
 	diagnosticInstanceId: string | null;
 }
 
+// The helper awaits full shutdown, not the runtime's bounded response. Leave
+// room for IPC and child exit after Windows' cold snapshot and tree drain.
+const SHUTDOWN_DEADLINE_MS = process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS + 5_000 : 15_000;
 const CLEAN: RuntimeShutdownOutcome = { status: "clean", safeToExit: true, safeToReleaseOwnership: true };
 const UNCONFIRMED: RuntimeShutdownOutcome = {
 	status: "incomplete",
@@ -99,7 +114,10 @@ export class RuntimeSupervisor {
 	}
 
 	isRunning(): boolean {
-		return this.active !== null && !this.active.exited;
+		// Exit can precede a buffered startup refusal or shutdown receipt. Do not
+		// replace the generation or begin recovery until both are classified.
+		const current = this.active;
+		return current !== null && (!current.exited || current.startupPending || current.shutdown !== null);
 	}
 
 	isRecoveryRunning(): boolean {
@@ -147,12 +165,7 @@ export class RuntimeSupervisor {
 				...environment,
 				QUARTERDECK_STATE_HOME: launch.stateHome,
 				QUARTERDECK_DESKTOP_CHILD: "1",
-				...(this.options.installationAdmission
-					? {
-							QUARTERDECK_INSTALLATION_LOCK_FD: "4",
-							QUARTERDECK_INSTALLATION_LOCK_PATH: this.options.installationAdmission.path,
-						}
-					: {}),
+				...desktopHelperAdmissionEnvironment(this.options.installationAdmission),
 			},
 			// Duplicate the already admitted open file description before Node loads any bundled code.
 			stdio: this.options.installationAdmission
@@ -166,6 +179,7 @@ export class RuntimeSupervisor {
 		const current: ChildGeneration = {
 			child,
 			startupId: randomUUID(),
+			startupPending: true,
 			clientToken: randomBytes(32).toString("base64url"),
 			ready: null,
 			cleanupOwnership: null,
@@ -187,10 +201,7 @@ export class RuntimeSupervisor {
 			current.exited = true;
 			resolveExit(code);
 			this.evidence(current, code === 0 ? "stopped" : "failed");
-			// After a bounded refusal the window is staying open. Retire its runtime
-			// selection even if the helper eventually finishes that original stop.
-			if (current.ready && (!current.shutdown || current.shutdownOutcome === DEADLINE) && this.active === current)
-				this.options.onUnexpectedExit();
+			if (current.ready && !current.shutdown && this.active === current) this.options.onUnexpectedExit();
 		});
 		child.on("error", () => {
 			if (!child.pid) {
@@ -198,19 +209,25 @@ export class RuntimeSupervisor {
 				resolveExit(null);
 			}
 		});
+		let startupFailure: RuntimeStartupError | undefined;
 		const ready = await new Promise<DesktopReadyMessage>((resolve, reject) => {
 			const cleanup = (): void => {
+				current.startupPending = false;
 				clearTimeout(timer);
 				child.off("message", onMessage);
 				child.off("error", onError);
-				child.off("exit", onExit);
+				child.off("close", onClose);
 			};
 			const fail = (code: DesktopStartupFailureMessage["code"] = "startup_failed"): void => {
 				cleanup();
-				reject(new RuntimeStartupError(code));
+				startupFailure = new RuntimeStartupError(code);
+				reject(startupFailure);
 			};
-			const onError = (): void => fail();
-			const onExit = (): void => fail();
+			const onClose = (): void => fail();
+			const onError = (): void => {
+				if (!child.pid) fail();
+				else reject(new RuntimeStartupError());
+			};
 			const onMessage = (message: unknown): void => {
 				const parsed = desktopChildMessageSchema.safeParse(message);
 				if (!parsed.success || parsed.data.startupId !== current.startupId) return;
@@ -240,12 +257,12 @@ export class RuntimeSupervisor {
 				current.cleanupOwnership = parsed.data.ownership;
 				resolve(parsed.data);
 			};
-			// Expire admission irrevocably, but keep validating the handshake until
-			// ready, failure or exit. A late reply can establish only cleanup ownership.
+			// Deadline or send failure ends admission, not message handling. Only
+			// close proves IPC drained; even a nonzero exit may precede a typed refusal.
 			const timer = setTimeout(() => reject(new RuntimeStartupError()), this.options.startupDeadlineMs ?? 30_000);
 			child.on("message", onMessage);
 			child.once("error", onError);
-			child.once("exit", onExit);
+			child.once("close", onClose);
 			const startup: DesktopStartupMessage = {
 				type: "quarterdeck:desktop-startup",
 				protocolVersion: QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION,
@@ -253,13 +270,18 @@ export class RuntimeSupervisor {
 				clientToken: current.clientToken,
 				allowedOrigins: [QUARTERDECK_DESKTOP_ORIGIN],
 			};
-			child.send(startup, (error) => {
-				if (error) fail();
-			});
+			try {
+				child.send(startup, (error) => {
+					if (error) onError();
+				});
+			} catch {
+				onError();
+			}
 		}).catch(async (error: unknown) => {
 			this.evidence(current, "failed");
-			if (!current.exited && !current.shutdownOutcome && this.active === current) await this.stop();
-			throw error;
+			if (this.active === current && this.isRunning() && !current.shutdownOutcome) await this.stop();
+			// A validated failure can arrive during cleanup after admission timed out.
+			throw startupFailure ?? error;
 		});
 		if (current.exited || this.active !== current) throw new Error("Desktop startup was interrupted.");
 		if (current.shutdown || current.shutdownOutcome) throw new Error("Desktop startup was interrupted.");
@@ -278,34 +300,50 @@ export class RuntimeSupervisor {
 	stop(): Promise<RuntimeShutdownOutcome> {
 		const current = this.active;
 		if (!current) return Promise.resolve(CLEAN);
-		if (current.shutdown) return current.shutdown;
-		if (current.exited) return Promise.resolve(this.exitCleanupState() === "clean" ? CLEAN : UNCONFIRMED);
-		this.evidence(current, "stopping");
-		// A new attempt may perform persistence again; an earlier receipt cannot
-		// authorize force exit while the retry is in flight.
+		if (current.shutdown) return this.waitForShutdown(current.shutdown);
+		if (current.exited && !current.startupPending)
+			return Promise.resolve(this.exitCleanupState() === "clean" ? CLEAN : UNCONFIRMED);
+		const attempt: ShutdownAttempt = {};
+		current.shutdown = attempt;
 		current.persistenceSettled = false;
-		// Bound the UI response, not the lifetime of the authenticated request.
-		// Keep a single listener and attempt until the helper replies or exits.
-		current.shutdown = new Promise((resolve) => {
+		this.evidence(current, "stopping");
+		const settle = (outcome: RuntimeShutdownOutcome): void => {
+			current.shutdownOutcome = current.recoveryRefused ? UNCONFIRMED : outcome;
+			current.shutdown = null;
+			if (attempt.waiter) attempt.waiter.finish(current.shutdownOutcome);
+			else if (current.ready && current.exited && this.active === current) {
+				// Nobody is awaiting this exit after the UI deadline. Retire the
+				// transport without reporting a verified stop as a runtime crash.
+				if (this.exitCleanupState() === "clean") this.options.onLateCleanExit?.();
+				else this.options.onUnexpectedExit();
+			}
+		};
+		void this.requestShutdown(current).then(settle, () => settle(UNCONFIRMED));
+		return this.waitForShutdown(attempt);
+	}
+
+	private waitForShutdown(attempt: ShutdownAttempt): Promise<RuntimeShutdownOutcome> {
+		if (attempt.waiter) return attempt.waiter.response;
+		let finish!: (outcome: RuntimeShutdownOutcome) => void;
+		const response = new Promise<RuntimeShutdownOutcome>((resolve) => {
 			const timer = setTimeout(() => {
-				current.shutdownOutcome = DEADLINE;
+				attempt.waiter = undefined;
 				resolve(DEADLINE);
-			}, this.options.shutdownDeadlineMs ?? 15_000);
-			const settle = (outcome: RuntimeShutdownOutcome): void => {
+			}, this.options.shutdownDeadlineMs ?? SHUTDOWN_DEADLINE_MS);
+			finish = (outcome) => {
 				clearTimeout(timer);
-				current.shutdownOutcome = current.recoveryRefused ? UNCONFIRMED : outcome;
-				current.shutdown = null;
-				resolve(current.shutdownOutcome);
+				resolve(outcome);
 			};
-			void this.requestShutdown(current).then(settle, () => settle(UNCONFIRMED));
 		});
-		return current.shutdown;
+		attempt.waiter = { response, finish };
+		return response;
 	}
 
 	exitCleanupState(): "not_started" | "running" | "stopping" | "clean" | "unconfirmed" | "recovery_refused" {
 		const current = this.active;
 		if (!current) return "not_started";
-		if (!current.exited) return current.shutdown || current.shutdownOutcome ? "stopping" : "running";
+		if (current.shutdown || (current.exited && current.startupPending)) return "stopping";
+		if (!current.exited) return current.shutdownOutcome ? "stopping" : "running";
 		// A refused admission never acquired custody of the prior generation.
 		// Its helper's exit is not a cleanup receipt for that generation.
 		if (current.recoveryRefused && !current.ready) return "recovery_refused";
@@ -317,11 +355,10 @@ export class RuntimeSupervisor {
 	/** Deliberate app abandonment is not proof of process cleanup or ownership release. */
 	canForceQuit(): boolean {
 		const current = this.active;
-		if (!current) return false;
+		if (!current || current.shutdown) return false;
 		if (current.exited) return this.exitCleanupState() === "unconfirmed";
 		return (
 			current.cleanupOwnership === "owned" &&
-			current.shutdown === null &&
 			current.shutdownOutcome?.status === "incomplete" &&
 			current.persistenceSettled
 		);
@@ -442,7 +479,6 @@ export class RuntimeSupervisor {
 			const finish = (outcome: RuntimeShutdownOutcome): void => {
 				if (finished) return;
 				finished = true;
-				current.child.off("exit", onExit);
 				current.child.off("close", onClose);
 				current.child.off("message", onMessage);
 				resolve(outcome);
@@ -458,19 +494,20 @@ export class RuntimeSupervisor {
 					return;
 				result = parsed.data.outcome;
 				current.persistenceSettled = parsed.data.persistenceSettled === true;
-				if (result.status === "incomplete") finish(result);
-				else if (parsed.data.persistenceSettled === false) result = UNCONFIRMED;
+				if (result.status === "incomplete") {
+					if (!current.exited) finish(result);
+				} else if (parsed.data.persistenceSettled === false) result = UNCONFIRMED;
 			};
+			// Wait for channel drain even on nonzero exit: a startup failure may
+			// still be buffered. Never write a new request to an exited helper.
 			const onClose = (code: number | null): void =>
 				finish(result?.status === "clean" && code === 0 ? result : UNCONFIRMED);
-			const onExit = (code: number | null): void => {
-				// Exit can precede the last buffered IPC message. If the receipt
-				// is still missing, wait for channel drain before classifying it.
-				if (result || code !== 0) onClose(code);
-			};
 			current.child.on("message", onMessage);
-			current.child.once("exit", onExit);
 			current.child.once("close", onClose);
+			if (current.exited || !current.child.connected) return;
+			const onSendFailure = (): void => {
+				if (!current.exited && current.child.connected) finish(UNCONFIRMED);
+			};
 			try {
 				current.child.send(
 					{
@@ -480,11 +517,11 @@ export class RuntimeSupervisor {
 						requestId,
 					},
 					(error) => {
-						if (error) finish(UNCONFIRMED);
+						if (error) onSendFailure();
 					},
 				);
 			} catch {
-				finish(UNCONFIRMED);
+				onSendFailure();
 			}
 		});
 	}

@@ -34,6 +34,10 @@ function helper(mode = "recovered", overrides: Partial<DesktopRecoveryHelperOpti
 				: undefined,
 		);
 		expect(executable).toBe(nodePath);
+		expect(options.env?.QUARTERDECK_INSTALLATION_ID).toBe(overrides.installationAdmission?.installId);
+		expect(options.env?.QUARTERDECK_INSTALLATION_SELECTOR_SHA256).toBe(
+			overrides.installationAdmission?.selectorSha256,
+		);
 		expect(args).toEqual([cliPath, "recover", "--confirm-stopped"]);
 		expect(options).toMatchObject({
 			cwd: bundleRoot,
@@ -88,6 +92,8 @@ function helper(mode = "recovered", overrides: Partial<DesktopRecoveryHelperOpti
 			NODE_OPTIONS: "--require /untrusted/inject.js",
 			NODE_PATH: "/untrusted/modules",
 			DYLD_INSERT_LIBRARIES: "/untrusted/inject.dylib",
+			QUARTERDECK_INSTALLATION_ID: "untrusted",
+			QUARTERDECK_INSTALLATION_SELECTOR_SHA256: "untrusted",
 			QUARTERDECK_INSTALLATION_LOCK_FD: "99",
 			QUARTERDECK_INSTALLATION_LOCK_PATH: "/untrusted/inherited.lock",
 		},
@@ -128,7 +134,12 @@ describe("trusted desktop recovery helper", () => {
 		const file = await open(path, "wx", 0o600);
 		try {
 			const { owner } = helper("recovered", {
-				installationAdmission: { fd: file.fd, path },
+				installationAdmission: {
+					fd: file.fd,
+					path,
+					installId: "a1823621-e01a-42ef-ba36-1200787d2c15",
+					selectorSha256: "a".repeat(64),
+				},
 				launch: {
 					synthetic: true,
 					stateHome: "/synthetic/state",

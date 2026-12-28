@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { buildCheckout, buildDesktopWeb } from "../../scripts/build-all.mjs";
 import { cleanCheckout } from "../../scripts/clean.mjs";
 import { buildDesktopCheckout, linkCheckout } from "../../scripts/dependency-workflow.mjs";
 import { assertStandaloneBuildIsSafe } from "../../scripts/managed-installation-guard.mjs";
+import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
 
 describe("desktop web build", () => {
 	it.each([0, 1])("waits for both web jobs when job %i fails", async (failed) => {
@@ -86,6 +88,102 @@ describe("managed installation source-build guard", () => {
 		await writeFile(receiptPath, JSON.stringify(receipt));
 		return receipt;
 	}
+
+	async function writeSelection() {
+		const local = join(userHome, "AppData", "Local");
+		const appPath = join(local, "Programs", "Quarterdeck");
+		receiptPath = join(local, "Quarterdeck", "installation", "managed-installation.json");
+		guardOptions = { platform: "win32", userHome };
+		await mkdir(dirname(receiptPath), { recursive: true });
+		await mkdir(appPath, { recursive: true });
+		const dispatcher = "synthetic Quarterdeck-Windows-Selector-v3 Quarterdeck-Windows-Forward-Selector-SHA256-v1";
+		await writeFile(join(appPath, "Quarterdeck.exe"), dispatcher);
+		await writeFile(join(appPath, "Quarterdeck-watch.exe"), dispatcher);
+		const receipt = await writeReceipt({ appPath });
+		const host = join(appPath, "versions", receipt.installId, "app", "host", "Quarterdeck.exe");
+		await mkdir(dirname(host), { recursive: true });
+		await writeFile(host, "synthetic host");
+		const selectedPath = join(dirname(receiptPath), "generations", receipt.installId, "receipt.json");
+		await mkdir(dirname(selectedPath), { recursive: true });
+		await writeFile(selectedPath, JSON.stringify(receipt));
+		const selector = {
+			schemaVersion: 3,
+			installId: receipt.installId,
+			receiptSha256: createHash("sha256").update(JSON.stringify(receipt)).digest("hex"),
+			dispatcherSha256: createHash("sha256").update(dispatcher).digest("hex"),
+			hostSha256: createHash("sha256").update("synthetic host").digest("hex"),
+		};
+		const publish = () => writeFile(receiptPath, `${JSON.stringify(selector, null, "\t")}\n`);
+		await publish();
+		return { selector, selectedPath, receipt, publish };
+	}
+
+	it("protects the selected Windows generation's owner, not an unrelated worktree", async () => {
+		await writeSelection();
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow("npm run link");
+		await expect(assertStandaloneBuildIsSafe(root, guardOptions)).resolves.toBeUndefined();
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, { ...guardOptions, pairedDesktopInstall: true })).resolves.toBeUndefined();
+	});
+
+	it.each(["id", "digest", "missing", "receipt", "path", "canonical", "extra", "host"])("blocks even a paired Windows build with a bad %s", async (problem) => {
+		const { selector, selectedPath, receipt, publish } = await writeSelection();
+		if (problem === "id") selector.installId = "../alternate";
+		if (problem === "digest") selector.receiptSha256 = "a".repeat(64);
+		if (problem === "host") selector.hostSha256 = "A".repeat(64);
+		if (problem === "missing") await rm(selectedPath);
+		if (problem === "extra") selector.unexpected = true;
+		if (problem === "receipt" || problem === "path") {
+			if (problem === "receipt") receipt.installId = randomUUID();
+			else receipt.appPath = join(root, "wrong");
+			await writeFile(selectedPath, JSON.stringify(receipt));
+			selector.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
+		}
+		await publish();
+		if (problem === "canonical") await writeFile(receiptPath, JSON.stringify(selector));
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, { ...guardOptions, pairedDesktopInstall: true })).rejects.toThrow("Cannot verify");
+	});
+
+	it.each(["selector", "version"])("checks the pinned Windows %s again before clearing dist", async (changed) => {
+		const { selector, publish } = await writeSelection();
+		const original = createHash("sha256").update(await readFile(receiptPath)).digest("hex");
+		const options = {
+			pairedDesktopInstall: true,
+			managedInstallation: { ...guardOptions, expectedWindowsLinkPredecessor: `selector:${original}` },
+		};
+		const cli = join(checkoutRoot, "dist", "cli.js");
+		await mkdir(dirname(cli));
+		await writeFile(cli, "working runtime");
+		await writeFile(join(checkoutRoot, "package.json"), JSON.stringify({ version: changed === "version" ? "1.2.2" : "1.2.3" }));
+		if (changed === "selector") {
+			selector.hostSha256 = "e".repeat(64);
+			await publish();
+		}
+		await expect(cleanCheckout(checkoutRoot, options)).rejects.toThrow(changed === "version" ? "desktop is newer" : "changed while linking");
+		expect(await readFile(cli, "utf8")).toBe("working runtime");
+	});
+
+	it("blocks a pending transaction even when the Windows selector is absent", async () => {
+		await writeSelection();
+		await rm(receiptPath);
+		await writeFile(join(dirname(receiptPath), "transaction.json"), "{}");
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow("transaction is pending");
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, { ...guardOptions, pairedDesktopInstall: true })).rejects.toThrow("transaction is pending");
+	});
+
+	it("checks the stable dispatcher against the selector before probing native admission", async () => {
+		const { receipt } = await writeSelection();
+		const probe = vi.fn(() => ({ status: 0 }));
+		const launcher = join(receipt.appPath, "Quarterdeck.exe");
+		await assertWindowsLinkAdmissionAvailable({ ...guardOptions, probe });
+		expect(probe).toHaveBeenCalledExactlyOnceWith(launcher, join(dirname(receiptPath), "admission.lock"));
+		await writeFile(launcher, "different");
+		await expect(assertWindowsLinkAdmissionAvailable({ ...guardOptions, probe })).rejects.toThrow("Cannot inspect");
+		await rm(launcher);
+		const probeSource = vi.fn();
+		await expect(assertWindowsLinkAdmissionAvailable({ ...guardOptions, probe, probeSource })).rejects.toThrow("Windows cannot verify");
+		expect(probeSource).not.toHaveBeenCalled();
+		expect(probe).toHaveBeenCalledOnce();
+	});
 
 	it("allows a checkout with no managed receipt", async () => {
 		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).resolves.toBeUndefined();

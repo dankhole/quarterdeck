@@ -4,6 +4,10 @@ import type { RuntimeShutdownOutcome } from "../../../src/core/api/runtime-shutd
 import type { RuntimeBootstrapOptions } from "../../../src/server/runtime-bootstrap";
 import { startAdmittedRuntime } from "../../../src/server/runtime-launch";
 import type { AcquireRuntimeOwnershipOptions } from "../../../src/server/runtime-ownership";
+import {
+	RuntimeStartupCleanupError,
+	type RuntimeStartupCleanupReport,
+} from "../../../src/server/runtime-startup-cleanup";
 import * as writeAdmission from "../../../src/state/runtime-write-admission";
 
 const installWrites = writeAdmission.installRuntimeWriteAdmission;
@@ -44,8 +48,11 @@ const mocks = vi.hoisted(() => {
 		lease,
 		shutdown,
 		clearAccess: vi.fn(),
+		construct: vi.fn(),
+		fail: vi.fn(async () => undefined),
 		recordEvent: vi.fn(),
 		abortDeferredDeletes: vi.fn(),
+		waitForDeletes: vi.fn(async (): Promise<void> => undefined),
 		assertRecoveryAdmission: vi.fn(async (): Promise<void> => undefined),
 		cleanupPiPrompts: vi.fn(async (_stateHome: string): Promise<void> => undefined),
 		waitForWrites: vi.fn(async (_stateHome: string): Promise<void> => undefined),
@@ -67,7 +74,7 @@ vi.mock("../../../src/state/project-state.js", () => ({
 	isUnderWorktreesHome: () => false,
 }));
 vi.mock("../../../src/workdir/task-worktree-deferred-delete.js", () => ({
-	deferredTaskWorkspaceDeletes: { abort: mocks.abortDeferredDeletes },
+	deferredTaskWorkspaceDeletes: { abort: mocks.abortDeferredDeletes, whenIdle: mocks.waitForDeletes },
 }));
 vi.mock("../../../src/server/runtime-ownership.js", () => ({
 	acquireRuntimeOwnership: async (options: AcquireRuntimeOwnershipOptions) => {
@@ -83,10 +90,16 @@ vi.mock("../../../src/server/runtime-client-access.js", () => ({
 vi.mock("../../../src/server/runtime-bootstrap.js", () => ({
 	startRuntime: async (options: RuntimeBootstrapOptions) => {
 		mocks.state.bootstrap = options;
+		mocks.construct();
 		return {
 			url: "http://127.0.0.1:3500/",
 			shutdown: mocks.shutdown,
-			diagnostics: { recordEvent: mocks.recordEvent, runtimeInstanceId: "8d2e6fad-de2a-4ffb-8123-c3ad8a5716d4" },
+			diagnostics: {
+				markFailed: mocks.fail,
+				close: vi.fn(async () => undefined),
+				recordEvent: mocks.recordEvent,
+				runtimeInstanceId: "8d2e6fad-de2a-4ffb-8123-c3ad8a5716d4",
+			},
 		};
 	},
 }));
@@ -96,6 +109,7 @@ vi.mock("../../../src/server/runtime-recovery-admission.js", () => ({
 vi.mock("../../../src/terminal/pi-prompt-storage.js", () => ({
 	cleanupAbandonedPiPromptFiles: mocks.cleanupPiPrompts,
 }));
+vi.mock("../../../src/server/shutdown-coordinator.js", () => ({}));
 vi.mock("../../../src/server/runtime-startup-paths.js", () => ({ hasGitRepository: vi.fn() }));
 vi.mock("../../../src/server/runtime-owner-client.js", () => ({}));
 vi.mock("../../../src/server/desktop-runtime-host-effects.js", () => ({}));
@@ -137,6 +151,118 @@ describe("admitted runtime shutdown composition", () => {
 		vi.unstubAllEnvs();
 		process.exitCode = exitCode;
 	});
+	it("fences partial construction without treating it as a clean rollback", async () => {
+		const failure = new Error("could not construct server");
+		mocks.construct.mockImplementationOnce(() => {
+			mocks.state.beforeSpawn?.();
+			throw failure;
+		});
+		await expect(launch()).rejects.toBe(failure);
+		expect(mocks.waitForDeletes).toHaveBeenCalledBefore(mocks.waitForWrites);
+		expect(mocks.waitForWrites).toHaveBeenCalledOnce();
+		expect(() => mocks.state.beforeSpawn?.()).toThrow("Runtime process launches have stopped.");
+		expect(mocks.lease.markReady).not.toHaveBeenCalled();
+		expect(mocks.lease.release).not.toHaveBeenCalled();
+	});
+
+	it("keeps partial startup persistence admitted until its one late cleanup completes, without release", async () => {
+		let resolve!: (report: RuntimeStartupCleanupReport) => void;
+		const promise = new Promise<RuntimeStartupCleanupReport>((done) => {
+			resolve = done;
+		});
+		mocks.construct.mockImplementationOnce(() => {
+			throw new RuntimeStartupCleanupError(
+				{ status: "incomplete", reasons: ["deadline"], safeToExit: false, safeToReleaseOwnership: false },
+				new Error("startup failed"),
+				promise,
+			);
+		});
+		const error: unknown = await launch().catch((error: unknown) => error);
+		if (!(error instanceof RuntimeStartupCleanupError)) throw new Error("Expected startup deadline");
+		expect(mocks.state.bootstrap?.persistenceAllowed?.()).toBe(true);
+		expect(mocks.waitForWrites).not.toHaveBeenCalled();
+		resolve({ reasons: [], failures: [] });
+		await error.completion;
+		expect(mocks.state.bootstrap?.persistenceAllowed?.()).toBe(false);
+		expect(mocks.waitForWrites).toHaveBeenCalledOnce();
+		expect(mocks.lease.release).not.toHaveBeenCalled();
+	});
+
+	it("rolls back failed ready publication through full completion and drains writes before release", async () => {
+		const failure = new Error("ready publication failed");
+		mocks.lease.markReady.mockImplementationOnce(async () => {
+			mocks.state.beforeSpawn?.();
+			throw failure;
+		});
+		let complete!: (value: RuntimeShutdownOutcome) => void;
+		const completion = new Promise<RuntimeShutdownOutcome>((resolve) => {
+			complete = resolve;
+		});
+		mocks.shutdown.mockResolvedValueOnce({
+			outcome: { status: "incomplete", safeToExit: false, safeToReleaseOwnership: false, reasons: ["deadline"] },
+			completion,
+		});
+		let drain!: () => void;
+		const deletes = new Promise<void>((resolve) => {
+			drain = resolve;
+		});
+		mocks.waitForDeletes.mockReturnValueOnce(deletes);
+		const failureReport: unknown = await launch().catch((error: unknown) => error);
+		if (!(failureReport instanceof RuntimeStartupCleanupError)) throw new Error("Expected a bounded rollback report");
+		expect(failureReport.cause).toBe(failure);
+		expect(failureReport.shutdownOutcome).toMatchObject({ reasons: ["deadline"] });
+		expect(mocks.shutdown).toHaveBeenCalledOnce();
+		expect(mocks.lease.markProcessCustodyDirty).toHaveBeenCalledOnce();
+		expect(mocks.lease.release).not.toHaveBeenCalled();
+		complete(mocks.clean);
+		await vi.waitFor(() => expect(mocks.waitForDeletes).toHaveBeenCalledOnce());
+		expect(mocks.lease.release).not.toHaveBeenCalled();
+		expect(() => mocks.state.beforeSpawn?.()).toThrow("Runtime process launches have stopped.");
+		await expect(
+			writeAdmission.withRuntimeWriteOperation(["/synthetic/quarterdeck/board.json"], async () => {}),
+		).rejects.toBeInstanceOf(writeAdmission.RuntimeWriteAdmissionError);
+		drain();
+		await expect(failureReport.completion).resolves.toEqual({ reasons: [], failures: [] });
+		expect(mocks.shutdown).toHaveBeenCalledOnce();
+		expect(mocks.clearAccess).toHaveBeenCalledOnce();
+		expect(mocks.fail).toHaveBeenCalledWith(failure, "startup");
+		expect(mocks.fail).toHaveBeenCalledBefore(mocks.shutdown);
+		expect(mocks.waitForWrites).toHaveBeenCalledBefore(mocks.lease.release);
+		expect(mocks.lease.release).toHaveBeenCalledOnce();
+	});
+
+	it.each(["processes_unconfirmed", "persistence_failed", "server_close_failed"] as const)(
+		"retains custody and the startup error when rollback reports %s",
+		async (reason) => {
+			const failure = new Error("ready publication failed");
+			mocks.lease.markReady.mockRejectedValueOnce(failure);
+			const outcome: RuntimeShutdownOutcome = {
+				status: "incomplete",
+				safeToExit: false,
+				safeToReleaseOwnership: false,
+				reasons: [reason],
+			};
+			mocks.shutdown.mockResolvedValueOnce({ outcome, completion: Promise.resolve(outcome) });
+			await expect(launch()).rejects.toMatchObject({
+				name: "RuntimeStartupCleanupError",
+				cause: failure,
+				shutdownOutcome: outcome,
+			});
+			expect(mocks.waitForWrites).toHaveBeenCalledOnce();
+			expect(mocks.lease.release).not.toHaveBeenCalled();
+		},
+	);
+
+	it("refuses release if ownership is lost during the rollback write drain", async () => {
+		mocks.lease.markReady.mockRejectedValueOnce(new Error("ready publication failed"));
+		mocks.waitForWrites.mockImplementationOnce(async () => {
+			mocks.state.current = false;
+		});
+		await expect(launch()).rejects.toMatchObject({ shutdownOutcome: { reasons: ["ownership_lost"] } });
+		expect(mocks.shutdown).toHaveBeenCalledOnce();
+		expect(mocks.lease.release).not.toHaveBeenCalled();
+	});
+
 	it("returns internal runtime identity without a standalone-browser launch capability", async () => {
 		const result = await launch();
 		expect(result).not.toHaveProperty("createBrowserUrl");
@@ -260,6 +386,26 @@ describe("admitted runtime shutdown composition", () => {
 			releaseWriter();
 			await writing;
 		}
+	});
+
+	it("reports settled persistence on release failure and retries only publication", async () => {
+		mocks.lease.release.mockRejectedValueOnce(new Error("transient publication failure"));
+		const runtime = await launch();
+		await expect(runtime.shutdown(true)).resolves.toMatchObject({
+			status: "incomplete",
+			reasons: ["persistence_failed"],
+			safeToExit: false,
+		});
+		expect(mocks.state.bootstrap?.persistenceAllowed?.()).toBe(false);
+		expect(mocks.waitForWrites).toHaveBeenCalledBefore(mocks.lease.release);
+		await expect(Promise.all([runtime.shutdown(true), runtime.shutdown()])).resolves.toEqual([
+			mocks.clean,
+			mocks.clean,
+		]);
+		expect(mocks.lease.release).toHaveBeenCalledTimes(2);
+		expect(mocks.shutdown).toHaveBeenCalledOnce();
+		expect(mocks.waitForWrites).toHaveBeenCalledOnce();
+		expect(mocks.lease.markStopping).toHaveBeenCalledOnce();
 	});
 
 	it("retries a rejected shutdown rather than caching the rejection", async () => {

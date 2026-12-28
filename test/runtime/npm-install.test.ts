@@ -182,6 +182,75 @@ describe("npm lifecycle installation policy", () => {
 	});
 });
 
+describe("Windows update predecessor", () => {
+	const selection = {
+		schemaVersion: 3,
+		installId: "22222222-2222-4222-8222-222222222222",
+		receiptSha256: "a".repeat(64),
+		dispatcherSha256: "b".repeat(64),
+		hostSha256: "c".repeat(64),
+	};
+	const wire = JSON.stringify(selection);
+	const context = (value: string) => ({ platform: "win32", env: { QUARTERDECK_EXPECTED_WINDOWS_SELECTION: value } });
+	const replacement = { ...installation, physicalAppPath: "/synthetic/versions/replacement/app" };
+
+	it("forwards only the full expected selection to the independently owned installer", async () => {
+		vi.mocked(ensureDesktopInstallation).mockResolvedValue(replacement);
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		await installNpmDesktopPair(installation.version, owner, context(wire));
+		expect(ensureDesktopInstallation).toHaveBeenCalledWith({
+			owner,
+			version: installation.version,
+			expectedWindowsSelection: selection,
+		});
+		expect(log).toHaveBeenCalledWith(
+			`[quarterdeck-install] Windows generation ${selection.installId} replaced by ${replacement.installId}.`,
+		);
+	});
+
+	it.each([
+		"",
+		"null",
+		"{broken",
+		"x".repeat(513),
+		`${wire}\n`,
+		wire.replace("{", '{"schemaVersion":3,'),
+		JSON.stringify({ ...selection, schemaVersion: 2 }),
+		JSON.stringify({ ...selection, installId: "../other" }),
+		JSON.stringify({ ...selection, receiptSha256: "A".repeat(64) }),
+		JSON.stringify({ ...selection, dispatcherSha256: undefined }),
+		JSON.stringify({ ...selection, hostSha256: "a".repeat(63) }),
+		JSON.stringify({ ...selection, replaceOwner: true }),
+	])("rejects invalid or ambiguous selection input before installation (%#)", async (value) => {
+		await expect(installNpmDesktopPair(installation.version, owner, context(value))).rejects.toMatchObject({
+			code: "installation_changed",
+			message: "The expected Windows installation selector is invalid.",
+		});
+		expect(ensureDesktopInstallation).not.toHaveBeenCalled();
+	});
+
+	it.each([installation, { ...replacement, installId: selection.installId }])(
+		"does not acknowledge a legacy or unchanged installation (%#)",
+		async (result) => {
+			const log = vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.mocked(ensureDesktopInstallation).mockResolvedValue(result);
+			await expect(installNpmDesktopPair(installation.version, owner, context(wire))).rejects.toMatchObject({
+				code: "installation_changed",
+			});
+			expect(log).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not opt in a skipped lifecycle or change macOS installation", async () => {
+		const windows = context(wire);
+		expect(resolveNpmInstallPolicy({ ...supported, ...windows, osRelease: "10.0.26100" })).toEqual({
+			action: "skip",
+		});
+		await installNpmDesktopPair(installation.version, owner, { ...windows, platform: "darwin" });
+		expect(ensureDesktopInstallation).toHaveBeenCalledWith({ version: installation.version, owner });
+	});
+});
+
 describe("npm desktop installation completion", () => {
 	it("accepts a completed pair without repeating verification", async () => {
 		await expect(installNpmDesktopPair("0.12.8", owner)).resolves.toBeUndefined();

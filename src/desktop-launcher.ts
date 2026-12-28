@@ -34,6 +34,7 @@ export async function launchDesktop(version: string): Promise<void> {
 		schemaVersion: DESKTOP_LAUNCH_PROTOCOL_VERSION,
 		version: installation.version,
 		appPath: installation.appPath,
+		...(installation.physicalAppPath !== undefined ? { installId: installation.installId } : {}),
 		arch: installation.arch,
 		buildId: installation.buildId,
 		appAsarSha256: installation.appAsarSha256,
@@ -43,8 +44,11 @@ export async function launchDesktop(version: string): Promise<void> {
 	if (process.platform === "win32")
 		await new Promise<void>((accept, reject) => {
 			const child = spawn(join(installation.appPath, "Quarterdeck.exe"), [DESKTOP_LAUNCH_ARGUMENT, request], {
-				// Windows locks a process's cwd. Pass the project only in the launch request.
-				cwd: dirname(installation.receiptPath),
+				// Windows locks cwd. Pin neither the project nor generations/<installId> while dispatching.
+				cwd:
+					installation.physicalAppPath === undefined
+						? dirname(installation.receiptPath)
+						: join(dirname(installation.receiptPath), "..", ".."),
 				detached: true,
 				stdio: "ignore",
 				windowsHide: true,

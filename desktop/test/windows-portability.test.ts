@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ afterEach(async () => {
 describe("Windows desktop portability", () => {
 	it("rejects current-drive-relative executables and excludes rooted PATH entries", () => {
 		expect(() => withDesktopPath({}, "\\app\\node.exe", [], "win32")).toThrow("absolute path");
+		expect(() => withDesktopPath({}, "C:\\split;bin\\node.exe", [], "win32")).toThrow("absolute path");
 		expect(withDesktopPath({ Path: "\\ambiguous;C:relative;C:\\Tools" }, "C:\\App\\node.exe", [], "win32").PATH).toBe(
 			"C:\\App;C:\\Tools",
 		);
@@ -26,6 +27,9 @@ describe("Windows desktop portability", () => {
 				Path: "C:\\Tools;D:\\Agent Tools;c:\\tools;;relative",
 				NODE_OPTIONS: "--inspect",
 				node_path: "injection",
+				Node: "C:\\old\\node.exe",
+				NPM_NODE_EXECPATH: "C:\\old\\node.exe",
+				npm_execpath: "C:\\old\\npm-cli.js",
 				PROVIDER_TOKEN: "synthetic",
 			},
 			"C:\\Quarterdeck\\bin\\node.exe",
@@ -36,10 +40,59 @@ describe("Windows desktop portability", () => {
 		expect(environment.Path).toBeUndefined();
 		expect(environment.NODE_OPTIONS).toBeUndefined();
 		expect(environment.node_path).toBeUndefined();
+		expect(environment.Node).toBeUndefined();
+		expect(environment.NPM_NODE_EXECPATH).toBeUndefined();
+		expect(environment.npm_execpath).toBeUndefined();
 		expect(environment.PROVIDER_TOKEN).toBe("synthetic");
 		expect(withDesktopPath(environment, "C:\\Quarterdeck\\bin\\node.exe", ["D:\\Agent Tools"], "win32").PATH).toBe(
 			"C:\\Quarterdeck\\bin;D:\\Agent Tools;C:\\Tools",
 		);
+	});
+	it("does not republish a retired installation's bin from PATH or saved directories", async () => {
+		const windows = process.platform === "win32";
+		const root = windows ? await realpath(await mkdtemp(join(tmpdir(), "qd-path-"))) : "C:\\Programs";
+		if (windows) roots.push(root);
+		const app = `${root}\\Quarterdeck`;
+		const tools = `${root}\\Tools`;
+		const current = `${app}\\versions\\a1823621-e01a-42ef-ba36-1200787d2c15\\app\\host\\resources\\runtime\\bin`;
+		const retired = `${app}\\versions\\5390066c-facb-45c0-b5c8-f30fb36077e6\\app\\host\\resources\\runtime\\bin`;
+		const node = `${current}\\node.exe`;
+		if (windows) {
+			await mkdir(current, { recursive: true });
+			await writeFile(node, "bundled");
+			await mkdir(tools);
+		}
+		const env = withDesktopPath(
+			{ Path: `${retired.toLowerCase()};${tools}` },
+			node,
+			[retired, `${app}\\host\\resources\\runtime\\bin`],
+			"win32",
+		);
+		expect(env.PATH).toBe(`${current};${tools}`);
+	});
+	it.runIf(process.platform === "win32")("filters junctions and refuses a redirected bundled Node", async () => {
+		const root = await realpath(await mkdtemp(join(tmpdir(), "qd-junction-")));
+		roots.push(root);
+		const versions = join(root, "Quarterdeck", "versions");
+		const current = join(versions, "a1823621-e01a-42ef-ba36-1200787d2c15", "app/host/resources/runtime/bin");
+		const retired = join(versions, "5390066c-facb-45c0-b5c8-f30fb36077e6", "app/host/resources/runtime/bin");
+		const node = join(current, "node.exe");
+		const tools = join(root, "tools");
+		const saved = join(root, "saved");
+		const inherited = join(root, "inherited");
+		for (const bin of [current, retired]) {
+			await mkdir(bin, { recursive: true });
+			await writeFile(join(bin, "node.exe"), "synthetic");
+		}
+		await mkdir(tools);
+		await symlink(retired, saved, "junction");
+		await symlink(retired, inherited, "junction");
+		const env = sanitizeDesktopHelperEnvironment({ Path: `${inherited};${tools}` }, node);
+		expect(env.PATH).toBe(`${current};${tools}`);
+		expect(withDesktopPath(env, node, [saved], "win32").PATH).toBe(env.PATH);
+		await rm(current, { recursive: true });
+		await symlink(retired, current, "junction");
+		expect(() => sanitizeDesktopHelperEnvironment({}, node)).toThrow("does not match");
 	});
 	it("never starts a login shell on Windows", async () => {
 		const spawnCapture = vi.fn();

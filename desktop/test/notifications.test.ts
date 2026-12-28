@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopNotificationSubscriptionOptions } from "../src/notification-subscription.js";
 import { DesktopNotifications, type DesktopNotificationsOptions } from "../src/notifications.js";
@@ -8,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	disposeAudio: vi.fn(),
 	audio: vi.fn(),
 	native: vi.fn(),
+	getFileIcon: vi.fn(),
+	tray: vi.fn(),
 	show: vi.fn(),
 	once: vi.fn(),
 	subscription: vi.fn(),
@@ -15,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	refreshFocus: vi.fn(),
 	resolveTarget: vi.fn(),
 }));
-vi.mock("electron", () => ({ Notification: mocks.native }));
+vi.mock("electron", () => ({ Notification: mocks.native, Tray: mocks.tray, app: { getFileIcon: mocks.getFileIcon } }));
 vi.mock("../src/notification-audio.js", () => ({ DesktopNotificationAudioPlayer: mocks.audio }));
 vi.mock("../src/notification-subscription.js", () => ({ DesktopNotificationSubscription: mocks.subscription }));
 
@@ -76,6 +79,73 @@ describe("desktop notification presentation wiring", () => {
 			silent: true,
 		});
 		expect(mocks.show).toHaveBeenCalledOnce();
+	});
+	function startWindowsPresenter() {
+		const windowsBannerLauncher = "C:\\Programs\\Quarterdeck\\Quarterdeck.exe";
+		const trays: Array<
+			EventEmitter & { displayBalloon: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+		> = [];
+		mocks.getFileIcon.mockResolvedValue("icon");
+		mocks.tray.mockImplementation(function TrayMock() {
+			const tray = Object.assign(new EventEmitter(), { displayBalloon: vi.fn(), destroy: vi.fn() });
+			trays.push(tray);
+			return tray;
+		});
+		presenter = new DesktopNotifications({ ...options, windowsBannerLauncher });
+		return { trays, windowsBannerLauncher };
+	}
+	it("routes simultaneous Windows banners independently without the shortcut-writing WinRT presenter", async () => {
+		const { trays, windowsBannerLauncher } = startWindowsPresenter();
+		const target = { profileId: "profile", itemId: "item" };
+		const task = { projectId: "project", taskId: "task" };
+		mocks.resolveTarget.mockReturnValue(task);
+		subscription.onNotification(event);
+		subscription.onWorkNotification?.({ eventId: "a".repeat(64), kind: "direct_ask", target });
+		await Promise.resolve();
+		expect(mocks.getFileIcon).toHaveBeenCalledWith(windowsBannerLauncher);
+		expect(trays[0].displayBalloon).toHaveBeenCalledWith(
+			expect.objectContaining({ content: "A task is ready for review.", noSound: true, respectQuietTime: true }),
+		);
+		expect(trays[1].displayBalloon).toHaveBeenCalledWith(
+			expect.objectContaining({
+				content: "Someone is asking for your input.",
+				noSound: true,
+				respectQuietTime: true,
+			}),
+		);
+		expect(mocks.native).not.toHaveBeenCalled();
+		trays[1].emit("balloon-click");
+		expect(trays[0].destroy).not.toHaveBeenCalled();
+		trays[0].emit("balloon-click");
+		expect(options.onClick).toHaveBeenNthCalledWith(1, { work: target });
+		expect(options.onClick).toHaveBeenNthCalledWith(2, task);
+		for (const tray of trays) expect(tray.destroy).toHaveBeenCalledOnce();
+	});
+	it("bounds Windows presentations and fences clicks after eviction, close, timeout, reset and stop", async () => {
+		vi.useFakeTimers();
+		const { trays } = startWindowsPresenter();
+		for (let i = 0; i < 8; i++) subscription.onNotification(event);
+		await Promise.resolve();
+		expect(trays).toHaveLength(8);
+		subscription.onNotification(event);
+		expect(trays[0].destroy).toHaveBeenCalledOnce();
+		trays[1].emit("balloon-closed");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(trays).toHaveLength(9);
+		for (const tray of trays) expect(tray.destroy).toHaveBeenCalledOnce();
+		for (const reset of [() => subscription.onPresentationReset?.(), () => presenter.stop()]) {
+			subscription.onNotification(event);
+			await Promise.resolve();
+			subscription.onNotification(event);
+			await reset();
+		}
+		expect(trays).toHaveLength(11);
+		for (const tray of trays) {
+			expect(tray.destroy).toHaveBeenCalledOnce();
+			tray.emit("balloon-click");
+		}
+		expect(options.onClick).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 	it("shows a silent Work banner and sends the matching Work click target without task audio", () => {
 		presenter = new DesktopNotifications(options);

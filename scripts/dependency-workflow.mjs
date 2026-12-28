@@ -16,8 +16,9 @@ import {
 	readLinkedBuildMemo,
 	rememberLinkedBuild,
 } from "./linked-desktop-cache.mjs";
-import { assertStandaloneBuildIsSafe } from "./managed-installation-guard.mjs";
+import { assertStandaloneBuildIsSafe, checkWindowsLinkMetadata } from "./managed-installation-guard.mjs";
 import { resolveNpmCommand } from "./npm-command.mjs";
+import { mergeProcessEnvironment } from "./process-environment.mjs";
 import { assertLinkedRuntimeIsStopped, normalizeCheckoutPathForComparison } from "./linked-runtime-guard.mjs";
 import { assertWindowsLinkAdmissionAvailable } from "./windows-link-admission.mjs";
 
@@ -201,12 +202,18 @@ function packagedDesktopPath(checkoutRoot) {
 	return process.platform === "win32"?output:join(output,"Quarterdeck.app");
 }
 
-function installLinkedDesktop(checkoutRoot, location) {
+function installLinkedDesktop(checkoutRoot, location, predecessor) {
 	const appPath = packagedDesktopPath(checkoutRoot);
+	// A Windows pin is an installer precondition, never build authorization.
+	// Do not pass a stale inherited pin or serialize undefined on macOS.
+	const env = mergeProcessEnvironment(process.env, { QUARTERDECK_LINK_PREDECESSOR: predecessor });
+	if (predecessor === undefined) delete env.QUARTERDECK_LINK_PREDECESSOR;
 	const result = spawnSync(process.execPath, [
 		join(checkoutRoot, "dist", "cli.js"), "desktop", "install", "--from", appPath,
 		"--replace-owner", "--owner-package-slot", location.packageSlot, "--owner-prefix", location.prefix,
-	], { cwd: checkoutRoot, stdio: "inherit", windowsHide: true });
+	], {
+		cwd: checkoutRoot, stdio: "inherit", windowsHide: true, env,
+	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) {
 		throw new Error("The CLI was linked, but app installation is incomplete. Quit Quarterdeck and rerun npm run link in this checkout to repair the pair.");
@@ -237,15 +244,23 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	// This must precede even the packaging command: dependencies and dist can be in use.
 	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
-	const location = await (options.resolveGlobalPackageLocation ?? resolveGlobalPackageLocation)();
-	await assertStandaloneBuildIsSafe(checkoutRoot, {
-		...options.managedInstallation,
-		packageSlot: location.packageSlot,
-		pairedDesktopInstall: true,
-	});
-	const checkAdmission = options.checkWindowsLinkAdmission ?? assertWindowsLinkAdmissionAvailable;
-	const resolvedCheckout = await realpath(checkoutRoot);
+	const resolveLocation = options.resolveGlobalPackageLocation ?? resolveGlobalPackageLocation;
+	const location = await resolveLocation();
 	const platform = options.platform ?? process.platform;
+	const userHome = options.managedInstallation?.userHome;
+	const checkMetadata = (expected, builtVersion) => platform === "win32"
+		? checkWindowsLinkMetadata(checkoutRoot, userHome, expected, builtVersion)
+		: assertStandaloneBuildIsSafe(checkoutRoot, {
+			...options.managedInstallation, platform, packageSlot: location.packageSlot, pairedDesktopInstall: true,
+		});
+	const predecessor = await checkMetadata();
+	const checkAdmission = options.checkWindowsLinkAdmission ?? assertWindowsLinkAdmissionAvailable;
+	const checkMutation = async (builtVersion) => {
+		await checkAdmission({ platform, arch: options.arch ?? process.arch, userHome, expectedPredecessor: predecessor });
+		// Probes may wait for a previous installer. Never adopt what it published.
+		await checkMetadata(predecessor, builtVersion);
+	};
+	const resolvedCheckout = await realpath(checkoutRoot);
 	const readInputs = () => captureLinkedBuildInputs(resolvedCheckout);
 	const readIdentity = options.readBuildIdentity ?? (() => readBuildManifest(join(checkoutRoot, "dist")));
 	const readStatus = options.readDesktopStatus ?? (() => readLinkedDesktopStatus(checkoutRoot));
@@ -262,7 +277,7 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		const installation = status?.installation;
 		const owner = installation?.owner;
 		if (
-			status?.state !== "ready" || status.pending !== false ||
+			status?.state !== "ready" || status.pending !== false || installation?.cleanupPending ||
 			installation?.buildId !== buildId || owner?.kind !== "link" ||
 			owner.packageRoot !== resolvedCheckout || owner.packageSlot !== location.packageSlot || owner.prefix !== location.prefix
 		) {
@@ -293,21 +308,27 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	}
 	// A verified no-op needs no exclusive access. Every repair or rebuild still
 	// checks before touching dependencies, dist, the npm slot or the installed app.
-	await checkAdmission({ platform: options.platform });
+	await checkMutation();
 	// Authorization stays in this invocation, never in an inherited environment flag.
 	await (options.buildDesktop ?? buildDesktopCheckout)(checkoutRoot, {
 		...options,
+		managedInstallation: { ...options.managedInstallation, platform, expectedWindowsLinkPredecessor: predecessor },
 		pairedDesktopInstall: true,
 	});
 	const completed = stageTimer();
 	const expectedIdentity = await readIdentity();
-	// An app could have started during packaging. Recheck before changing the
-	// npm slot; the installer must still acquire its own authoritative lease.
-	await checkAdmission({ platform: options.platform });
+	// Packaging can outlast a new runtime, transaction or npm prefix change.
+	// These checks do not replace the installer's own exclusive admission.
+	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
+	const currentLocation = await resolveLocation();
+	if (currentLocation.packageSlot !== location.packageSlot || currentLocation.prefix !== location.prefix)
+		throw new Error("The global npm prefix or package slot changed during packaging. Check the intended prefix and rerun npm run link.");
+	await checkMutation(expectedIdentity.version);
 	await executeNpm(["link", "--ignore-scripts"]);
 	await verifyLink();
 	completed("CLI link");
-	await (options.installDesktop ?? ((ownerLocation) => installLinkedDesktop(checkoutRoot, ownerLocation)))(location);
+	if (options.installDesktop) await options.installDesktop(location, predecessor);
+	else installLinkedDesktop(checkoutRoot, location, predecessor);
 	completed("App installation");
 	await verifyPair(expectedIdentity.buildId);
 	completed("Installed pair verification");

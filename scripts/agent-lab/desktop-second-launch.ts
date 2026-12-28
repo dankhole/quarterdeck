@@ -151,6 +151,7 @@ export async function proveDesktopSecondLaunch(
 		fixture.manifest.mainPid !== before.appPid
 	)
 		throw new Error("The original desktop runtime must be ready before its second launch.");
+	const payload = fixture.manifest.physicalAppPath ?? fixture.manifest.appPath;
 	const beforeProcesses = await read(list());
 	const app = beforeProcesses.find((item) => item.pid === before.appPid);
 	const helper = beforeProcesses.find((item) => item.pid === before.helperPid);
@@ -160,10 +161,10 @@ export async function proveDesktopSecondLaunch(
 		!hasExecutable(
 			app,
 			fixture.manifest.executablePath.endsWith("\\Quarterdeck.exe")
-				? join(fixture.manifest.appPath, "host", "Quarterdeck.exe")
+				? join(payload, "host", "Quarterdeck.exe")
 				: fixture.manifest.executablePath,
 		) ||
-		!isRuntimeEntry(helper, fixture.manifest.appPath) ||
+		!isRuntimeEntry(helper, payload) ||
 		!collectOwnedDesktopProcesses(beforeProcesses, [app.pid]).some((item) => sameDesktopProcess(item, helper))
 	)
 		throw new Error("Original desktop process identities could not be confirmed.");
@@ -257,7 +258,7 @@ export async function proveDesktopSecondLaunch(
 					(item) =>
 						item.pid !== helper.pid &&
 						marked.includes(item.pid) &&
-						[fixture.manifest.appPath, selected.appPath].some((appPath) => isRuntimeEntry(item, appPath)),
+						[payload, selected.appPath].some((appPath) => isRuntimeEntry(item, appPath)),
 				)
 			)
 				throw new Error("Second launch started a duplicate runtime helper.");

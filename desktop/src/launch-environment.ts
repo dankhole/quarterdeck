@@ -8,6 +8,7 @@ import {
 	discoverDesktopExecutableDirectories,
 } from "./executable-path-discovery.js";
 import { withDesktopPath } from "./helper-path.js";
+import type { DesktopInstallationAdmission } from "./installation-preflight.js";
 
 const LOGIN_SHELLS = new Set([
 	"/bin/zsh",
@@ -38,6 +39,8 @@ const HELPER_INJECTION_VARIABLES = new Set([
 	"DYLD_FRAMEWORK_PATH",
 	"LD_PRELOAD",
 	"LD_LIBRARY_PATH",
+	"QUARTERDECK_INSTALLATION_ID",
+	"QUARTERDECK_INSTALLATION_SELECTOR_SHA256",
 	"QUARTERDECK_INSTALLATION_LOCK_FD",
 	"QUARTERDECK_INSTALLATION_LOCK_PATH",
 ]);
@@ -76,6 +79,23 @@ export interface DesktopLaunchEnvironmentOptions {
 	stopCaptureTree?: (child: ChildProcess) => Promise<"stopped" | "unconfirmed">;
 }
 
+/** Both bundled commands duplicate the admitted descriptor into child stdio slot 4. */
+export function desktopHelperAdmissionEnvironment(
+	admission: DesktopInstallationAdmission | undefined,
+): NodeJS.ProcessEnv {
+	if (!admission) return {};
+	return {
+		QUARTERDECK_INSTALLATION_LOCK_FD: "4",
+		QUARTERDECK_INSTALLATION_LOCK_PATH: admission.path,
+		...(admission.installId
+			? {
+					QUARTERDECK_INSTALLATION_ID: admission.installId,
+					QUARTERDECK_INSTALLATION_SELECTOR_SHA256: admission.selectorSha256,
+				}
+			: {}),
+	};
+}
+
 /** Preserve provider configuration while preventing inherited Node/Electron injection. */
 export function sanitizeDesktopHelperEnvironment(
 	environment: Readonly<NodeJS.ProcessEnv>,
@@ -89,6 +109,8 @@ export function sanitizeDesktopHelperEnvironment(
 			value === undefined ||
 			!ENVIRONMENT_NAME.test(name) ||
 			value.includes("\0") ||
+			// An npm-launched CLI can carry explicit paths to a retired runtime past PATH filtering.
+			(platform === "win32" && /^(?:NODE|npm_node_execpath|npm_execpath)$/iu.test(name)) ||
 			HELPER_INJECTION_VARIABLES.has(name.toUpperCase())
 		)
 			continue;

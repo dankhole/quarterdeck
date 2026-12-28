@@ -36,6 +36,10 @@ program
 	.option("--fake-pi", "Check isolated fake Pi lifecycle and exact cold runtime recovery on macOS")
 	.option("--main-loss", "Verify fake-provider recovery after exact isolated app process loss")
 	.option("--windows-terminal-focus", "Check hidden Windows chat focus and PTY input after navigation and dialogs")
+	.option(
+		"--windows-task-relaunch",
+		"Check two live fake tasks across hidden Windows Close, Quit, and Quit during automatic resume, relaunching after each",
+	)
 	.option("--session-recovery", "Check explicit acknowledgement after isolated unclean startup; requires --no-agent")
 	.option("--provider <mode>", "Provider mode: fake, real-codex, or real-claude", "fake")
 	.option("--json", "Print artifact references as JSON")
@@ -51,6 +55,7 @@ program
 			mainLoss?: boolean;
 			sessionRecovery?: boolean;
 			windowsTerminalFocus?: boolean;
+			windowsTaskRelaunch?: boolean;
 			npmLaunch?: boolean;
 			manualShells?: boolean;
 			taskWorkspace?: boolean;
@@ -75,6 +80,7 @@ program
 				mainLoss: options.mainLoss,
 				sessionRecovery: options.sessionRecovery,
 				windowsTerminalFocus: options.windowsTerminalFocus,
+				windowsTaskRelaunch: options.windowsTaskRelaunch,
 				npmLaunch: options.npmLaunch,
 				manualShells: options.manualShells,
 				taskWorkspace: options.taskWorkspace,

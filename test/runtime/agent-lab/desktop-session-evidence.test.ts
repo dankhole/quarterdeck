@@ -64,6 +64,13 @@ describe("desktop persisted session evidence", () => {
 		});
 	});
 
+	it("never borrows an identically named task from another project during relaunch", async () => {
+		const expected = session();
+		const home = await fixture({ task: expected });
+		expect(await readDesktopTaskSession(home, "task", "another-project")).toBeNull();
+		expect(await readDesktopTaskSession(home, "task", "synthetic-project")).toEqual(expected);
+	});
+
 	it("does not mistake the enclosing save payload for the persisted file", async () => {
 		expect(await readDesktopTaskSession(await fixture({ sessions: { task: session() } }), "task")).toBeNull();
 	});

@@ -6,16 +6,18 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type DesktopReadyMessage, desktopChildMessageSchema } from "../../src/core/api/desktop-runtime-protocol.js";
+import { runtimeOwnershipClaimSchema } from "../../src/core/api/runtime-management.js";
 import {
 	acquireRuntimeOwnership,
 	discoverRuntimeOwner,
 	type RuntimeOwnershipLease,
 } from "../../src/server/runtime-ownership.js";
-import { initGitRepository } from "../utilities/git-env.js";
+import { createGitTestEnv, initGitRepository } from "../utilities/git-env.js";
 import {
 	getAvailablePort,
 	prepareIntegrationRuntimeLaunch,
 	resolveIntegrationEntrypoint,
+	resolveIntegrationNodeArgs,
 	startQuarterdeckServer,
 	waitForExit,
 } from "../utilities/integration-server.js";
@@ -100,6 +102,75 @@ describe("internal runtime ownership and desktop relay attachment", () => {
 		});
 		return { child, startupId, ready: await ready };
 	}
+
+	it.runIf(process.platform === "win32")(
+		"retries failed verification without reopening writes or releasing twice",
+		async () => {
+			await mkdir(stateHome);
+			await writeFile(join(stateHome, "config.json"), "{}");
+			const { stdout } = await execute(
+				process.execPath,
+				resolveIntegrationNodeArgs("test/utilities/runtime-shutdown-retry-child.ts"),
+				{
+					cwd: projectPath,
+					env: createGitTestEnv({
+						HOME: directory,
+						USERPROFILE: directory,
+						QUARTERDECK_STATE_HOME: stateHome,
+						QUARTERDECK_RUNTIME_PORT: String(await getAvailablePort()),
+					}),
+					timeout: 65_000,
+					killSignal: "SIGKILL",
+				},
+			);
+			expect(stdout).toContain("Retried verification without reopening writes.");
+		},
+		75_000,
+	);
+
+	it("releases dirty Git custody after ready publication fails and admits a same-boot retry without acknowledgement", async () => {
+		// An existing config skips first-run provider discovery. Git alone dirties custody.
+		await mkdir(stateHome);
+		await writeFile(join(stateHome, "config.json"), "{}");
+		const port = await getAvailablePort();
+		const rollback = execute(
+			process.execPath,
+			resolveIntegrationNodeArgs("test/utilities/runtime-startup-rollback-child.ts"),
+			{
+				cwd: projectPath,
+				env: createGitTestEnv({
+					HOME: directory,
+					USERPROFILE: directory,
+					QUARTERDECK_STATE_HOME: stateHome,
+					QUARTERDECK_RUNTIME_PORT: String(port),
+				}),
+				timeout: 45_000,
+				killSignal: "SIGKILL",
+			},
+		);
+		expect((await rollback).stdout).toContain("Original ready publication error returned.");
+
+		const ownership = join(stateHome, "runtime-ownership");
+		const first = await readFile(join(ownership, "first-owner.json"), "utf8");
+		const claim = runtimeOwnershipClaimSchema.parse(JSON.parse(first));
+		expect(claim.process.pid).toBe(rollback.child.pid);
+		expect(claim.bootIdentity).toMatch(/^(darwin|linux|windows):/u);
+		for (const evidence of ["custody-dirty", "released"]) {
+			expect(await readFile(join(ownership, evidence, `${claim.generation}.json`), "utf8")).toBe(first);
+		}
+
+		server = await startQuarterdeckServer({
+			cwd: projectPath,
+			homeDir: directory,
+			port,
+			extraEnv: { QUARTERDECK_STATE_HOME: stateHome },
+		});
+		const retry = await discoverRuntimeOwner(stateHome);
+		expect(retry?.claim.previousGeneration).toBe(claim.generation);
+		expect(retry?.claim.bootIdentity).toBe(claim.bootIdentity);
+		expect(retry?.descriptor?.status).toBe("ready");
+		await expect(readdir(join(ownership, "recovery-acknowledged"))).rejects.toMatchObject({ code: "ENOENT" });
+	}, 90_000);
 
 	// Three real CLI processes start and verify native process identity.
 	// The complete scenario must outlive each subprocess's own startup budget.

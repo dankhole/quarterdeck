@@ -18,25 +18,29 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { desktopResourcePathsForPlatform } from "../../desktop/scripts/desktop-resource-paths.mjs";
+import {
+	desktopResourcePathsForPlatform,
+	WINDOWS_ADMISSION_ISOLATION_PATH,
+} from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
 import * as appIdentity from "../../src/desktop-install/app-identity.js";
-import { desktopFileSha256 } from "../../src/desktop-install/files.js";
+import { desktopAppTreeSha256, desktopFileSha256 } from "../../src/desktop-install/files.js";
 import { createDesktopInstallationService } from "../../src/desktop-install/index.js";
 import { desktopGlobalPackageSlot } from "../../src/desktop-install/layout.js";
 import { desktopContainerName } from "../../src/desktop-install/metadata.js";
-import type { DesktopInstallationDependencies } from "../../src/desktop-install/types.js";
+import type { ManagedDesktopInstallationReceipt } from "../../src/desktop-install/receipt.js";
+import type { DesktopInstallation, DesktopInstallationDependencies } from "../../src/desktop-install/types.js";
 import { acquireWindowsDesktopMutation } from "../../src/desktop-install/windows-admission.js";
 import type { DesktopInstallationOwner } from "../../src/shared/desktop-installation-contract.js";
 import { zipFixture } from "../utilities/zip-fixture.js";
 
 const execute = promisify(execFile);
 let root: string, native: string;
-async function fixture(name: string, existingRoot?: string, legacy = false) {
+async function fixture(name: string, existingRoot?: string) {
 	const directory = existingRoot ?? join(root, name);
 	await ensurePrivateDirectory(directory);
 	const source = join(directory, `source-${randomUUID()}`);
-	const host = legacy ? source : join(source, "host");
+	const host = join(source, "host");
 	const resources = join(host, "resources");
 	const identity = {
 		schemaVersion: 1 as const,
@@ -89,15 +93,13 @@ async function fixture(name: string, existingRoot?: string, legacy = false) {
 	for (const path of desktopResourcePathsForPlatform("win32")) {
 		const target = join(resources, path);
 		await mkdir(dirname(target), { recursive: true });
-		if (path.endsWith(".exe")) await copyFile(native, target);
+		if (path.endsWith(".exe") || path.endsWith(".node")) await copyFile(native, target);
 		else await writeFile(target, path in json ? JSON.stringify(json[path]) : `synthetic-${identity.buildId}-${path}`);
 	}
-	const bundledNode = join(resources, legacy ? "runtime/bin/nodeHost.exe" : "runtime/bin/node.exe");
-	if (legacy) await copyFile(native, bundledNode);
-	await appendFile(bundledNode, "synthetic Node");
+	await appendFile(join(resources, "runtime/bin/node.exe"), "synthetic Node");
 	for (const path of [
 		join(source, "Quarterdeck.exe"),
-		join(host, legacy ? "QuarterdeckHost.exe" : "Quarterdeck.exe"),
+		join(host, "Quarterdeck.exe"),
 		join(resources, `runtime/node_modules/node-pty/prebuilds/win32-${process.arch}/conpty.node`),
 		join(resources, `runtime/node_modules/node-pty/prebuilds/win32-${process.arch}/conpty_console_list.node`),
 	]) {
@@ -119,11 +121,13 @@ async function fixture(name: string, existingRoot?: string, legacy = false) {
 		prefix,
 		identity,
 	};
+	const managedRoot = join(directory, "installation");
+	const appPath = join(directory, "Programs/Quarterdeck");
 	const dependencies: DesktopInstallationDependencies = {
 		platform: "win32",
 		arch: process.arch,
-		managedRoot: join(directory, "installation"),
-		appPath: join(directory, "Programs/Quarterdeck"),
+		managedRoot,
+		appPath,
 		owner,
 		stageIdentity: { host: "synthetic-host", process: { pid: process.pid, creationIdentity: "synthetic-birth" } },
 		acquireMutation: (_bootstrap, lock) => acquireWindowsDesktopMutation(native, lock),
@@ -138,10 +142,150 @@ async function fixture(name: string, existingRoot?: string, legacy = false) {
 		directory,
 		source,
 		resources,
+		managedRoot,
+		appPath,
+		selector: join(managedRoot, "managed-installation.json"),
+		gate: join(managedRoot, "admission.lock"),
 		identity,
 		owner,
 		dependencies,
 		service: createDesktopInstallationService(dependencies),
+	};
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+function payload(installed: DesktopInstallation): string {
+	const expected = join(installed.appPath, "versions", installed.installId, "app");
+	expect(installed.physicalAppPath).toBe(expected);
+	return expected;
+}
+
+async function expectSelected(f: Fixture, installed: DesktopInstallation) {
+	expect(installed.appPath).toBe(f.appPath);
+	expect(installed.receiptPath).toBe(join(f.managedRoot, "generations", installed.installId, "receipt.json"));
+	expect(JSON.parse(await readFile(installed.receiptPath, "utf8"))).toMatchObject({
+		schemaVersion: 2,
+		installId: installed.installId,
+		appPath: f.appPath,
+		buildId: installed.buildId,
+	});
+	const dispatcherSha256 = await desktopFileSha256(join(f.appPath, "Quarterdeck.exe"));
+	expect(await desktopFileSha256(join(f.appPath, "Quarterdeck-watch.exe"))).toBe(dispatcherSha256);
+	const selection = {
+		schemaVersion: 3,
+		installId: installed.installId,
+		receiptSha256: await desktopFileSha256(installed.receiptPath),
+		dispatcherSha256,
+		hostSha256: await desktopFileSha256(join(payload(installed), "host/Quarterdeck.exe")),
+	};
+	// Native dispatch reads a fixed-width, canonical record, not arbitrary JSON.
+	expect(await readFile(f.selector, "utf8")).toBe(`${JSON.stringify(selection, null, "\t")}\n`);
+}
+
+async function legacyBootstrap(missing = "Quarterdeck-Windows-Selector-v3") {
+	const bytes = await readFile(native);
+	const marker = Buffer.from(missing);
+	expect(bytes.includes(marker)).toBe(true);
+	for (let at = bytes.indexOf(marker); at !== -1; at = bytes.indexOf(marker)) bytes[at] = 0;
+	return bytes;
+}
+
+/** Seed a fixed-tree installation without passing an obsolete candidate through the new installer. */
+async function seedLegacyInstallation(f: Fixture) {
+	await ensurePrivateDirectory(f.managedRoot);
+	await mkdir(dirname(f.appPath), { recursive: true });
+	await rename(join(f.source, "host"), f.appPath);
+	await rename(join(f.appPath, "Quarterdeck.exe"), join(f.appPath, "QuarterdeckHost.exe"));
+	const resources = join(f.appPath, "resources");
+	await rm(join(resources, WINDOWS_ADMISSION_ISOLATION_PATH));
+	await rename(join(resources, "runtime/bin/node.exe"), join(resources, "runtime/bin/nodeHost.exe"));
+	const bootstrap = await legacyBootstrap();
+	await writeFile(join(f.appPath, "Quarterdeck.exe"), bootstrap);
+	await writeFile(join(resources, "runtime/installation-admission.exe"), bootstrap);
+	await writeFile(join(resources, "runtime/bin/node.exe"), bootstrap);
+	const receipt: ManagedDesktopInstallationReceipt = {
+		schemaVersion: 2,
+		managedBy: "quarterdeck-npm",
+		installId: randomUUID(),
+		version: f.identity.version,
+		arch: process.arch as "x64" | "arm64",
+		source: "local",
+		distributionMode: "local",
+		appPath: f.appPath,
+		bundleId: "io.github.dankhole.quarterdeck",
+		buildId: f.identity.buildId,
+		appAsarSha256: await desktopFileSha256(join(resources, "app.asar")),
+		appTreeSha256: await desktopAppTreeSha256(f.appPath, "win32"),
+		desktopLaunchProtocolVersion: 1,
+		updatesEnabled: false,
+		owner: f.owner,
+		signing: { verified: false, teamId: null },
+		release: null,
+	};
+	await writeFile(f.selector, `${JSON.stringify(receipt, null, "\t")}\n`);
+	return receipt;
+}
+
+// The synthetic host exits without passing fd 198 on. Only the launch job and
+// its monitors protect this external descendant's future opens on its old PATH.
+function launchGenerationConsumer(f: Fixture, installed: DesktopInstallation) {
+	const lock = join(f.managedRoot, `generation-${installed.installId}.lock`);
+	const bin = join(payload(installed), "host/resources/runtime/bin");
+	const ready = join(f.directory, "ready");
+	const probe = join(f.directory, "probe");
+	const result = join(f.directory, "result");
+	const finish = join(f.directory, "finish");
+	const helper = `
+const fs = require('node:fs');
+const [parent, ready, probe, result, finish] = process.argv.slice(1);
+let waiting = true;
+setTimeout(() => process.exit(1), 60_000).unref();
+setInterval(() => {
+	if (fs.existsSync(finish)) process.exit(0);
+	if (waiting) {
+		try { process.kill(Number(parent), 0); return; }
+		catch (error) { if (error.code !== 'ESRCH') throw error; }
+		fs.writeFileSync(ready, 'ready');
+		waiting = false;
+	}
+	if (fs.existsSync(probe) && !fs.existsSync(result)) {
+		const expression = "require(require('node:path').resolve(process.execPath, '../../dist/build-manifest.json')).buildId";
+		const build = require('node:child_process').execFileSync('node.exe', ['-p', expression], {
+			windowsHide: true, timeout: 10_000, encoding: 'utf8'
+		});
+		fs.writeFileSync(result, build.trim());
+	}
+}, 25);`;
+	const host = `
+process.env.PATH = ${JSON.stringify(bin)};
+require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, String(process.pid), ...process.argv.slice(1)], {
+	detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit']
+}).unref();`;
+	const launch = execute(
+		native,
+		["--quarterdeck-test-exec", lock, process.execPath, "-e", host, ready, probe, result, finish],
+		{
+			windowsHide: true,
+			timeout: 70_000,
+		},
+	);
+	const done = launch.then(
+		() => undefined,
+		(error: unknown) => error,
+	);
+	return {
+		ready: () => vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"), { timeout: 10_000 }),
+		async verifyLateOpen() {
+			await writeFile(probe, "");
+			await vi.waitFor(async () => expect(await readFile(result, "utf8")).toBe(installed.buildId), {
+				timeout: 12_000,
+			});
+		},
+		async stop() {
+			await writeFile(finish, "");
+			expect(await done).toBeUndefined();
+		},
 	};
 }
 
@@ -300,10 +444,10 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 		expect((await readdir(root)).filter((name) => name.startsWith(`publication-${phase}.lock.launch-`))).toEqual([]);
 	});
 
-	it.each([false, true])(
-		"verifies Windows release ZIP and resource provenance (corrupted=%s)",
-		async (corrupted) => {
-			const f = await fixture(`release-${corrupted}`);
+	it.each(["intact", "asar", "addon", "missing checksum"])(
+		"verifies Windows release ZIP and resource provenance (%s)",
+		async (fault) => {
+			const f = await fixture(`release-${fault}`);
 			const { resources } = f;
 			for (const path of [
 				"runtime/bundle-manifest.json",
@@ -346,7 +490,9 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 					]),
 				),
 			);
-			if (corrupted) checksums["app.asar"] = "f".repeat(64);
+			if (fault === "asar") checksums["app.asar"] = "f".repeat(64);
+			if (fault === "addon") checksums[WINDOWS_ADMISSION_ISOLATION_PATH] = "f".repeat(64);
+			if (fault === "missing checksum") delete checksums[WINDOWS_ADMISSION_ISOLATION_PATH];
 			const name = desktopContainerName(f.identity.version, process.arch as "x64" | "arm64", "win32");
 			const manifest = {
 				...bundle,
@@ -373,14 +519,23 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 				else await copyFile(archive, destination);
 			};
 			const service = createDesktopInstallationService(f.dependencies);
-			if (corrupted) {
+			if (fault !== "intact") {
 				await expect(service.ensureDesktopInstallation({ version: f.identity.version })).rejects.toMatchObject({
 					code: "invalid_artifact",
 				});
 				expect((await service.getDesktopInstallationStatus()).state).toBe("missing");
 			} else {
 				const installed = await service.ensureDesktopInstallation({ version: f.identity.version });
+				await expectSelected(f, installed);
 				expect(installed.source).toBe("release");
+				const receipt = JSON.parse(await readFile(installed.receiptPath, "utf8"));
+				expect(receipt).not.toHaveProperty("windowsAdmissionIsolationSha256");
+				expect(receipt.release.manifestSha256).toBe(
+					await desktopFileSha256(join(dirname(installed.receiptPath), "release-manifest.json")),
+				);
+				expect((await service.validateDesktopInstallationForLaunch()).windowsAdmissionIsolationSha256).toBe(
+					checksums[WINDOWS_ADMISSION_ISOLATION_PATH],
+				);
 				expect(installed.buildId).not.toBe(f.owner.identity.buildId);
 				expect((await service.validateDesktopInstallation()).installId).toBe(installed.installId);
 				await service.uninstallDesktopInstallation();
@@ -395,6 +550,8 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 		const installed = await f.service.ensureDesktopInstallation({ version: f.identity.version, from: f.source });
 		expect(installed.buildId).toBe(f.identity.buildId);
 		expect(installed.cleanupPending).toBe(false);
+		await expectSelected(f, installed);
+		const gate = await stat(f.gate, { bigint: true });
 		expect((await f.service.validateDesktopInstallation({ owner: f.owner })).installId).toBe(installed.installId);
 		await writeFile(
 			join(f.owner.packageRoot, "dist/build-manifest.json"),
@@ -403,16 +560,192 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 		await expect(f.service.validateDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
 		await writeFile(join(f.owner.packageRoot, "dist/build-manifest.json"), JSON.stringify(f.identity));
 		expect((await f.service.uninstallDesktopInstallation()).removed).toBe(true);
+		expect((await stat(f.gate, { bigint: true })).ino).toBe(gate.ino);
 		expect(await readFile(userState, "utf8")).toBe("preserve");
 		expect((await f.service.getDesktopInstallationStatus()).state).toBe("missing");
 	}, 30000);
+	it("activates a same-version rebuild while a retired job can still invoke its original Node", async () => {
+		const first = await fixture("survivor");
+		await copyFile(process.execPath, join(first.resources, "runtime/bin/node.exe"));
+		const old = await first.service.ensureDesktopInstallation({
+			version: first.identity.version,
+			from: first.source,
+		});
+		const oldSelection = await readFile(first.selector);
+		const oldReceipt = await readFile(old.receiptPath);
+		const retirement = join(first.managedRoot, "retired", `${old.installId}.json`);
+		const dispatcher = join(first.appPath, "Quarterdeck.exe");
+		const priorDispatcher = await stat(dispatcher, { bigint: true });
+		const consumer = launchGenerationConsumer(first, old);
+		let second: Fixture;
+		try {
+			await consumer.ready();
+			second = await fixture("unused", first.directory);
+			// Even a new compatible bootstrap belongs in the payload, not over the live dispatcher.
+			await appendFile(join(second.source, "Quarterdeck.exe"), second.identity.buildId);
+			await appendFile(join(second.resources, "runtime/installation-admission.exe"), second.identity.buildId);
+			const current = await second.service.ensureDesktopInstallation({
+				version: second.identity.version,
+				from: second.source,
+			});
+			expect(current).toMatchObject({
+				appPath: old.appPath,
+				version: old.version,
+				buildId: second.identity.buildId,
+				cleanupPending: false,
+			});
+			expect(current.installId).not.toBe(old.installId);
+			expect(current.buildId).not.toBe(old.buildId);
+			await expectSelected(second, current);
+			expect((await stat(dispatcher, { bigint: true })).ino).toBe(priorDispatcher.ino);
+			expect(await desktopFileSha256(dispatcher)).toBe(await desktopFileSha256(native));
+			await consumer.verifyLateOpen();
+			expect(await readFile(old.receiptPath)).toEqual(oldReceipt);
+			expect(await second.service.validateDesktopInstallationForLaunch()).toMatchObject({
+				installId: current.installId,
+				physicalAppPath: payload(current),
+				buildId: second.identity.buildId,
+			});
+
+			// Even an intact old selector and receipt cannot authorize a mismatched npm build.
+			const selected = await readFile(second.selector);
+			await writeFile(second.selector, oldSelection);
+			await expect(second.service.validateDesktopInstallationForLaunch()).rejects.toMatchObject({
+				code: "installation_changed",
+			});
+			await writeFile(second.selector, selected);
+			await expect(second.service.uninstallDesktopInstallation()).rejects.toMatchObject({
+				code: "installation_in_use",
+			});
+			await expectSelected(second, current);
+			expect(await second.service.getDesktopInstallationStatus()).toMatchObject({
+				state: "ready",
+				pending: false,
+				installation: { installId: current.installId, cleanupPending: false },
+				retired: { count: 1, deferred: true },
+			});
+		} finally {
+			await consumer.stop();
+		}
+		// Drain is not ownership: an extra file still prevents retirement.
+		const extra = join(payload(old), "unowned.txt");
+		const intent = await readFile(retirement);
+		await writeFile(extra, "keep");
+		await expect(second.service.uninstallDesktopInstallation()).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(await readFile(extra, "utf8")).toBe("keep");
+		expect(await readFile(retirement)).toEqual(intent);
+		const selected = await second.service.validateDesktopInstallation();
+		expect(selected.buildId).toBe(second.identity.buildId);
+		await rm(extra);
+		expect((await second.service.uninstallDesktopInstallation()).removed).toBe(true);
+		for (const path of [first.appPath, first.selector, old.receiptPath, selected.receiptPath, retirement])
+			await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+	}, 90_000);
+	it("requires exclusive legacy admission before migrating a v2 fixed tree to v3", async () => {
+		const first = await fixture("migration");
+		const legacy = await seedLegacyInstallation(first);
+		expect((await first.service.validateDesktopInstallation()).installId).toBe(legacy.installId);
+		const second = await fixture("unused", first.directory);
+		const options = { version: second.identity.version, from: second.source };
+		const release = await acquireWindowsDesktopMutation(native, first.gate);
+		try {
+			await expect(second.service.ensureDesktopInstallation(options)).rejects.toMatchObject({
+				code: "installation_in_use",
+			});
+			expect(await desktopAppTreeSha256(first.appPath, "win32")).toBe(legacy.appTreeSha256);
+			expect(JSON.parse(await readFile(first.selector, "utf8"))).toEqual(legacy);
+		} finally {
+			await release();
+		}
+		const migrated = await second.service.ensureDesktopInstallation(options);
+		await expectSelected(second, migrated);
+		expect(migrated.installId).not.toBe(legacy.installId);
+		expect((await second.service.validateDesktopInstallationForLaunch()).buildId).toBe(second.identity.buildId);
+		await expect(stat(join(first.appPath, "QuarterdeckHost.exe"))).rejects.toMatchObject({ code: "ENOENT" });
+		expect((await second.service.uninstallDesktopInstallation()).removed).toBe(true);
+	}, 45_000);
+	it.each(["Quarterdeck-Windows-Selector-v3", "Quarterdeck-Windows-Forward-Selector-SHA256-v1"])(
+		"refuses new candidates without the native capability %s",
+		async (marker) => {
+			const f = await fixture(`missing-${marker}`);
+			const bootstrap = await legacyBootstrap(marker);
+			await writeFile(join(f.source, "Quarterdeck.exe"), bootstrap);
+			await writeFile(join(f.resources, "runtime/installation-admission.exe"), bootstrap);
+			await expect(
+				f.service.ensureDesktopInstallation({ version: f.identity.version, from: f.source }),
+			).rejects.toMatchObject({ code: "invalid_artifact" });
+			expect((await f.service.getDesktopInstallationStatus()).state).toBe("missing");
+		},
+		30_000,
+	);
+	it("refuses a stale staged installer if a competing installer commits before admission", async () => {
+		const f = await fixture("competing");
+		const options = { version: f.identity.version, from: f.source };
+		const previous = await f.service.ensureDesktopInstallation(options);
+		let winner: DesktopInstallation | undefined;
+		const contender = createDesktopInstallationService({
+			...f.dependencies,
+			acquireMutation: async (_bootstrap, lock) => {
+				if (lock === f.gate && !winner) winner = await f.service.ensureDesktopInstallation(options);
+				return acquireWindowsDesktopMutation(native, lock);
+			},
+		});
+		await expect(contender.ensureDesktopInstallation(options)).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(winner).toBeDefined();
+		expect(winner?.installId).not.toBe(previous.installId);
+		expect((await f.service.validateDesktopInstallation()).installId).toBe(winner?.installId);
+	}, 45_000);
+	it("rejects noncanonical selectors and changed selection evidence instead of discovering a fallback", async () => {
+		const f = await fixture("selection");
+		const installed = await f.service.ensureDesktopInstallation({ version: f.identity.version, from: f.source });
+		const selector = await readFile(f.selector, "utf8");
+		await writeFile(f.selector, JSON.stringify(JSON.parse(selector)));
+		await expect(f.service.validateDesktopInstallationForLaunch()).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		await writeFile(f.selector, selector);
+		for (const path of [
+			installed.receiptPath,
+			join(f.appPath, "Quarterdeck.exe"),
+			join(f.appPath, "Quarterdeck-watch.exe"),
+			join(payload(installed), "host/Quarterdeck.exe"),
+		]) {
+			const original = await readFile(path);
+			await appendFile(path, " ");
+			await expect(f.service.validateDesktopInstallationForLaunch()).rejects.toMatchObject({
+				code: "installation_changed",
+			});
+			await expect(f.service.uninstallDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
+			expect(await readFile(f.selector, "utf8")).toBe(selector);
+			await writeFile(path, original);
+		}
+		expect((await f.service.validateDesktopInstallation()).installId).toBe(installed.installId);
+	}, 30_000);
+	it("refuses full uninstall before removing unknown files or the selected pair", async () => {
+		const f = await fixture("unrecognized");
+		const installed = await f.service.ensureDesktopInstallation({ version: f.identity.version, from: f.source });
+		for (const directory of [f.appPath, join(f.appPath, "versions"), payload(installed)]) {
+			const unknown = join(directory, "unowned.txt");
+			await writeFile(unknown, "keep");
+			await expect(f.service.uninstallDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
+			expect(await readFile(unknown, "utf8")).toBe("keep");
+			await expectSelected(f, installed);
+			await rm(unknown);
+		}
+		expect((await f.service.uninstallDesktopInstallation()).removed).toBe(true);
+	}, 45_000);
 	it("reuses the verified Windows tree for launch and rehashes changed installations", async () => {
 		const f = await fixture("launch-fingerprint");
 		const installed = await f.service.ensureDesktopInstallation({ version: f.identity.version, from: f.source });
+		const app = payload(installed);
 		const inspect = vi.spyOn(appIdentity, "inspectDesktopApp");
 		try {
-			// Windows shortcut publication can touch the launcher's metadata.
-			const launcher = join(installed.appPath, "Quarterdeck.exe");
+			// Timestamp-only changes do not defeat the separately hashed payload launcher.
+			const launcher = join(app, "Quarterdeck.exe");
 			const launcherInfo = await stat(launcher);
 			await utimes(launcher, launcherInfo.atime, Date.now() / 1000);
 			expect((await f.service.validateDesktopInstallationForLaunch()).installId).toBe(installed.installId);
@@ -433,7 +766,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 			await writeFile(launcher, launcherBytes);
 			inspect.mockClear();
 
-			const file = join(installed.appPath, "host/resources/runtime/dist/cli.js");
+			const file = join(app, "host/resources/runtime/dist/cli.js");
 			const { atime, mtime, size } = await stat(file);
 			await writeFile(file, Buffer.alloc(size, 0x78));
 			await utimes(file, atime, mtime);
@@ -451,7 +784,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 			version: first.identity.version,
 			from: first.source,
 		});
-		await chmod(join(installed.appPath, "host/resources/runtime/dist/cli.js"), 0o444);
+		await chmod(join(payload(installed), "host/resources/runtime/dist/cli.js"), 0o444);
 		const second = await fixture("unused", first.directory);
 		const replaced = await second.service.ensureDesktopInstallation({
 			version: second.identity.version,
@@ -462,7 +795,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 		expect((await second.service.getDesktopInstallationStatus()).state).toBe("ready");
 	}, 30000);
 	it("rolls back a failed promotion and retains the previous exact pair", async () => {
-		const first = await fixture("rollback", undefined, true);
+		const first = await fixture("rollback");
 		const installed = await first.service.ensureDesktopInstallation({
 			version: first.identity.version,
 			from: first.source,
@@ -478,6 +811,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 			}),
 		).rejects.toThrow("synthetic promotion failure");
 		await writeFile(join(first.owner.packageRoot, "dist/build-manifest.json"), JSON.stringify(first.identity));
+		await expectSelected(first, installed);
 		expect((await first.service.validateDesktopInstallation()).installId).toBe(installed.installId);
 		await first.service.uninstallDesktopInstallation();
 	}, 30000);
@@ -509,10 +843,12 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0
 			uninstall: async () => {},
 		};
 		const service = createDesktopInstallationService(f.dependencies);
-		expect(
-			(await service.ensureDesktopInstallation({ version: f.identity.version, from: f.source })).cleanupPending,
-		).toBe(true);
+		const committed = await service.ensureDesktopInstallation({ version: f.identity.version, from: f.source });
+		expect(committed.cleanupPending).toBe(true);
+		await expectSelected(f, committed);
+		expect((await service.getDesktopInstallationStatus()).pending).toBe(true);
 		const recovered = await service.ensureDesktopInstallation({ version: f.identity.version });
+		expect(recovered.installId).toBe(committed.installId);
 		expect(recovered.cleanupPending).toBe(false);
 		expect((await service.getDesktopInstallationStatus()).pending).toBe(false);
 		expect(publications).toBeGreaterThan(1);

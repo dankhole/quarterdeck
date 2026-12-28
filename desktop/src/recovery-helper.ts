@@ -1,7 +1,7 @@
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import type { DesktopInstallationAdmission } from "./installation-preflight.js";
 import type { DesktopRuntimeLaunchConfig } from "./launch-config.js";
-import { sanitizeDesktopHelperEnvironment } from "./launch-environment.js";
+import { desktopHelperAdmissionEnvironment, sanitizeDesktopHelperEnvironment } from "./launch-environment.js";
 import type { RuntimeBundle } from "./runtime-bundle.js";
 
 export type DesktopRecoveryHelperResult = "recovered" | "failed" | "timed_out" | "unavailable";
@@ -51,12 +51,7 @@ export class DesktopRecoveryHelper {
 				env: {
 					...environment,
 					QUARTERDECK_STATE_HOME: launch.stateHome,
-					...(this.options.installationAdmission
-						? {
-								QUARTERDECK_INSTALLATION_LOCK_FD: "4",
-								QUARTERDECK_INSTALLATION_LOCK_PATH: this.options.installationAdmission.path,
-							}
-						: {}),
+					...desktopHelperAdmissionEnvironment(this.options.installationAdmission),
 				},
 				stdio: this.options.installationAdmission
 					? ["ignore", "ignore", "ignore", "ignore", this.options.installationAdmission.fd]

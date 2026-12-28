@@ -7,7 +7,6 @@ import { runtimeProjectStateResponseSchema } from "../../src/core/api/project-st
 import { getRuntimeDetailTerminalTaskId, RUNTIME_DETAIL_TERMINAL_TASK_PREFIX } from "../../src/core/api/task-session";
 import { areFileSystemPathsEqual } from "../../src/core/path-comparison";
 import { resolveWindowsPowerShellPath } from "../../src/core/windows-system-paths";
-import { desktopResourcesPath } from "../../src/desktop-install/layout";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import {
 	assertDesktopManualShellFresh,
@@ -22,7 +21,7 @@ import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { LAB_REVIEW_TASK_ID } from "./desktop-review-fixture";
 import { shellTerminalRegion } from "./desktop-terminal-locators";
 import type { DesktopLabProcess } from "./desktop-types";
-import { DesktopProcessEvidenceSchema } from "./desktop-types";
+import { DesktopProcessEvidenceSchema, desktopLabResourcesPath } from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
 
 interface ManualShellNativeModule {
@@ -272,10 +271,7 @@ export function validateDesktopManualShellSelection(options: {
 export async function exerciseDesktopManualShells(page: Page, driver: DesktopLabDriver): Promise<void> {
 	const windows = process.platform === "win32";
 	const mode = windows ? "hidden-shell-panels" : "hidden-native-close-handler";
-	const bundleManifest = join(
-		desktopResourcesPath(driver.fixture.manifest.appPath, process.platform),
-		"runtime/bundle-manifest.json",
-	);
+	const bundleManifest = join(desktopLabResourcesPath(driver.fixture.manifest), "runtime/bundle-manifest.json");
 	if ((await stat(bundleManifest)).size > 64 * 1024) throw new Error("Packaged bundle manifest exceeds its bound.");
 	await copyFile(bundleManifest, join(driver.fixture.manifest.artifactDir, "manual-shells-bundle-manifest.json"));
 	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");

@@ -50,15 +50,15 @@ export function getDesktopAdmissionDescriptor(): DesktopAdmissionDescriptor | nu
 	if (!value || !path || !/^\d{1,3}$/u.test(value)) return null;
 	const fd = Number(value);
 	try {
-		const file = fstatSync(fd);
-		const named = lstatSync(path);
+		const file = fstatSync(fd, { bigint: true });
+		const named = lstatSync(path, { bigint: true });
 		const parent = lstatSync(dirname(path));
 		if (
 			!file.isFile() ||
 			!named.isFile() ||
 			named.isSymbolicLink() ||
-			file.nlink !== 1 ||
-			!privateInfo(file) ||
+			file.nlink !== 1n ||
+			!privateInfo({ uid: Number(file.uid), mode: Number(file.mode) }) ||
 			!parent.isDirectory() ||
 			parent.isSymbolicLink() ||
 			!privateInfo(parent) ||

@@ -55,7 +55,8 @@ while ($limit.Elapsed.TotalSeconds -lt 300 -and !(Test-Path -LiteralPath $stop))
 Write-Marker 'exited'
 `,
 	);
-	const helper = desktopBootstrapPath(fixture.manifest.appPath, "win32");
+	if (!fixture.windowsInstallation) throw new Error("Missing private Windows desktop installation.");
+	const helper = desktopBootstrapPath(fixture.windowsInstallation.initial.physicalAppPath, "win32");
 	const parameters = buildWindowsProcessArgsCommandLine([
 		"-NoLogo",
 		"-NoProfile",

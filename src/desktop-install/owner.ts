@@ -106,8 +106,14 @@ export async function resolveDesktopInstallationOwner(
 			"installation_changed",
 			"The npm package name or version differs from its build identity.",
 		);
+	const kind = (await lstat(packageSlot)).isSymbolicLink() ? "link" : "npm";
+	if (options.kind && options.kind !== kind)
+		throw new DesktopInstallationError(
+			"owner_conflict",
+			"The owning npm package slot changed between an installation and a link.",
+		);
 	return {
-		kind: options.kind ?? ((await lstat(packageSlot)).isSymbolicLink() ? "link" : "npm"),
+		kind,
 		packageSlot,
 		packageRoot,
 		prefix,

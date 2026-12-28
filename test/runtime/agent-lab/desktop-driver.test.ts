@@ -542,6 +542,50 @@ describe("desktop driver cleanup orchestration", () => {
 		}
 	});
 
+	it.each([undefined, "window_close"] as const)(
+		"allows Windows helper IPC and native exit beyond 27s before fallback: %s",
+		async (via) => {
+			const fixture = await createFixture();
+			const driver = new DesktopLabDriver(fixture, cleanupPollWait);
+			const main = markedMain(fixture);
+			const closing = deferred<void>();
+			const exited = deferred<void>();
+			const close = async () => {
+				closing.resolve();
+				await exited.promise;
+			};
+			const app = Object.assign(mockApplication(main.pid, close), {
+				once: (_name: string, onClose: () => void) => exited.promise.then(onClose),
+				evaluate: () => closing.resolve(),
+			});
+			vi.mocked(_electron.launch).mockResolvedValue(app);
+			vi.mocked(listDesktopProcesses).mockResolvedValue([main]);
+			try {
+				await driver.launch();
+				Object.defineProperty(process, "platform", { value: "win32" });
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				const stopped = expect(driver.stop(undefined, via)).resolves.toBeUndefined();
+				await closing.promise;
+				await vi.advanceTimersByTimeAsync(30_000);
+				expect(captureDesktopShutdownEvidence).not.toHaveBeenCalled();
+				vi.mocked(listDesktopProcesses).mockResolvedValue([]);
+				exited.resolve();
+				await stopped;
+				expect(stopOwnedDesktopProcesses).not.toHaveBeenCalled();
+				expect(fixture.manifest.shutdown).toEqual({
+					gracefulQuit: { attempted: true, outcome: "sdk_close_completed", ...(via && { via }) },
+					remainingBeforeFallback: [],
+					fallbackUsed: false,
+				});
+			} finally {
+				vi.useRealTimers();
+				exited.resolve();
+				await driver.stop().catch(() => {});
+				await removeFixture(fixture);
+			}
+		},
+	);
+
 	it.each(["normal", "earlier_failed_scenario"] as const)(
 		"records successful fallback cleanup without treating it as graceful Quit: %s",
 		async (scenario) => {

@@ -19,9 +19,13 @@ export const DESKTOP_RESOURCE_PATHS = [
 	"runtime/release-policy.json",
 ];
 
+export const WINDOWS_ADMISSION_ISOLATION_PATH = "runtime/admission-isolation.node";
 export const WINDOWS_CREDENTIAL_HELPER_PATH = "runtime/dist/credential-store-windows.ps1";
 
-export function desktopResourcePathsForPlatform(platform, { legacyWindows = false } = {}) {
+export function desktopResourcePathsForPlatform(
+	platform,
+	{ legacyWindows = false, legacyAdmissionIsolation = false } = {},
+) {
 	if (platform === "darwin") return DESKTOP_RESOURCE_PATHS;
 	if (platform !== "win32") throw new Error("Unsupported desktop resource platform.");
 	return [
@@ -30,5 +34,6 @@ export function desktopResourcePathsForPlatform(platform, { legacyWindows = fals
 		),
 		"desktop-shell.json",
 		...(legacyWindows ? [] : [WINDOWS_CREDENTIAL_HELPER_PATH]),
+		...(legacyAdmissionIsolation ? [] : [WINDOWS_ADMISSION_ISOLATION_PATH]),
 	];
 }

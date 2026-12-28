@@ -1,14 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { desktopResourcePathsForPlatform } from "../../../desktop/scripts/desktop-resource-paths.mjs";
+import {
+	desktopResourcePathsForPlatform,
+	WINDOWS_ADMISSION_ISOLATION_PATH,
+} from "../../../desktop/scripts/desktop-resource-paths.mjs";
 import * as privateStorage from "../../../src/core/private-directory.js";
+import { desktopAppTreeSha256, desktopFileSha256, readDesktopJson } from "../../../src/desktop-install/files.js";
 import { createDesktopInstallationService } from "../../../src/desktop-install/index.js";
 import * as transactionStorage from "../../../src/desktop-install/private-directory.js";
-import { desktopApplicationBundleId } from "../../../src/desktop-install/receipt.js";
+import {
+	desktopApplicationBundleId,
+	type ManagedDesktopInstallationReceipt,
+	managedDesktopInstallationReceiptFilename,
+	managedDesktopInstallationReceiptSchema,
+} from "../../../src/desktop-install/receipt.js";
 import { writeDesktopStageOwner } from "../../../src/desktop-install/staging.js";
+import { writeDesktopJson } from "../../../src/desktop-install/transaction-files.js";
+import type { DesktopInstallation } from "../../../src/desktop-install/types.js";
+import {
+	createWindowsSelection,
+	readWindowsSelection,
+	windowsPayloadPath,
+	windowsReceiptPath,
+	windowsSelectionSchema,
+} from "../../../src/desktop-install/windows-selection.js";
 import * as processIdentity from "../../../src/server/runtime-process-identity.js";
 import { createInstallerDependencies } from "./fixture.js";
 
@@ -53,7 +71,11 @@ async function fixture() {
 	pe.writeUInt32LE(64, 60);
 	pe.write("PE", 64);
 	pe.writeUInt16LE(0x8664, 68);
+	const earlyDispatcher = Buffer.concat([pe, Buffer.from("Quarterdeck-Windows-Selector-v3")]);
+	const dispatcher = Buffer.concat([earlyDispatcher, Buffer.from("Quarterdeck-Windows-Forward-Selector-SHA256-v1")]);
 	const files: Record<string, string | Buffer> = {
+		"../../Quarterdeck.exe": dispatcher,
+		"runtime/installation-admission.exe": dispatcher,
 		"runtime/dist/build-manifest.json": JSON.stringify(identity),
 		"runtime/bundle-manifest.json": JSON.stringify(bundle),
 		"runtime/release-policy.json": JSON.stringify({ ...bundle, repository: "dankhole/quarterdeck" }),
@@ -76,22 +98,72 @@ async function fixture() {
 		await writeFile(path, files[name] ?? pe);
 	}
 	const presentation = { install: vi.fn(async () => {}), uninstall: vi.fn(async () => {}) };
+	// Selector admission can overlap a distinct generation lock, never another lease on the same file.
+	const locks = new Set<string>();
+	const acquireMutation = vi.fn(async (_bootstrap: string, lock: string) => {
+		if (locks.has(lock)) throw new Error("installation in use");
+		locks.add(lock);
+		return async () => {
+			locks.delete(lock);
+		};
+	});
 	const appPath = join(root, "Programs/Quarterdeck");
 	const service = createDesktopInstallationService({
 		...dependencies,
 		appPath,
 		platform: "win32",
 		arch: "x64",
+		acquireMutation,
 		presentation,
 	});
 	return {
 		...service,
 		...dependencies,
+		async expectLaunch(installed: DesktopInstallation) {
+			expect(await service.validateDesktopInstallationForLaunch()).toEqual({
+				...installed,
+				windowsAdmissionIsolationSha256: await desktopFileSha256(join(resources, WINDOWS_ADMISSION_ISOLATION_PATH)),
+			});
+		},
+		earlyDispatcher,
 		appPath,
+		acquireMutation,
 		presentation,
+		selector: join(dependencies.managedRoot, managedDesktopInstallationReceiptFilename),
 		options: { version: identity.version, from: source },
 		journal: join(dependencies.managedRoot, "transaction.json"),
 	};
+}
+
+/** A fixed-tree v2 receipt and pre-selector launcher, not a new installation passed off as legacy. */
+async function seedLegacy(f: Awaited<ReturnType<typeof fixture>>) {
+	await mkdir(f.managedRoot, { mode: 0o700 });
+	await cp(f.options.from, f.appPath, { recursive: true });
+	await rm(join(f.appPath, "host/resources", WINDOWS_ADMISSION_ISOLATION_PATH));
+	const launcher = await readFile(join(f.appPath, "host/Quarterdeck.exe"));
+	await writeFile(join(f.appPath, "Quarterdeck.exe"), launcher);
+	await writeFile(join(f.appPath, "host/resources/runtime/installation-admission.exe"), launcher);
+	const receipt: ManagedDesktopInstallationReceipt = {
+		schemaVersion: 2,
+		managedBy: "quarterdeck-npm",
+		installId: randomUUID(),
+		version: f.options.version,
+		arch: "x64",
+		source: "local",
+		distributionMode: "local",
+		appPath: f.appPath,
+		bundleId: desktopApplicationBundleId,
+		buildId: f.owner.identity.buildId,
+		appAsarSha256: await desktopFileSha256(join(f.appPath, "host/resources/app.asar")),
+		appTreeSha256: await desktopAppTreeSha256(f.appPath, "win32"),
+		desktopLaunchProtocolVersion: 1,
+		updatesEnabled: false,
+		owner: f.owner,
+		signing: { verified: false, teamId: null },
+		release: null,
+	};
+	await writeDesktopJson(f.selector, receipt);
+	return receipt;
 }
 
 async function createStage(appPath: string) {
@@ -102,6 +174,32 @@ async function createStage(appPath: string) {
 }
 
 describe("Windows installer staging", () => {
+	it.each(["missing", "wrong architecture"])("rejects a %s admission isolation module", async (fault) => {
+		const f = await fixture();
+		const module = join(f.options.from, "host/resources", WINDOWS_ADMISSION_ISOLATION_PATH);
+		if (fault === "missing") await rm(module);
+		else {
+			const bytes = await readFile(module);
+			bytes.writeUInt16LE(0xaa64, 68);
+			await writeFile(module, bytes);
+		}
+		await expect(f.ensureDesktopInstallation(f.options)).rejects.toMatchObject({ code: "invalid_artifact" });
+		expect(f.acquireMutation).not.toHaveBeenCalled();
+	});
+
+	it("pins the verified admission isolation module in local receipts", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		const receipt = managedDesktopInstallationReceiptSchema.parse(await readDesktopJson(installed.receiptPath));
+		expect(receipt.windowsAdmissionIsolationSha256).toBe(
+			await desktopFileSha256(join(f.options.from, "host/resources", WINDOWS_ADMISSION_ISOLATION_PATH)),
+		);
+		expect(
+			managedDesktopInstallationReceiptSchema.safeParse({ ...receipt, windowsAdmissionIsolationSha256: "invalid" })
+				.success,
+		).toBe(false);
+	});
+
 	it("reclaims four empty legacy stages only after admission, without removing late contents", async () => {
 		const f = await fixture();
 		const stages = await Promise.all(Array.from({ length: 4 }, () => createStage(f.appPath)));
@@ -193,13 +291,161 @@ describe("Windows installer staging", () => {
 });
 
 describe("Windows installation transaction boundaries", () => {
-	it("requires admission to repair a ready shortcut and rechecks the app under the lease", async () => {
+	it("keeps early v3 readable and removable but blocks replacement behind its verified stable pair", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		const payload = windowsPayloadPath(f.appPath, installed.installId);
+		for (const path of [
+			join(f.appPath, "Quarterdeck.exe"),
+			join(f.appPath, "Quarterdeck-watch.exe"),
+			join(payload, "Quarterdeck.exe"),
+			join(payload, "host/resources/runtime/installation-admission.exe"),
+		])
+			await writeFile(path, f.earlyDispatcher);
+		const receipt = JSON.parse(await readFile(installed.receiptPath, "utf8"));
+		await rm(join(payload, "host/resources", WINDOWS_ADMISSION_ISOLATION_PATH));
+		delete receipt.windowsAdmissionIsolationSha256;
+		receipt.appTreeSha256 = await desktopAppTreeSha256(payload, "win32");
+		receipt.windowsLauncherSha256 = await desktopFileSha256(join(payload, "Quarterdeck.exe"));
+		delete receipt.windowsAppFingerprint;
+		await writeDesktopJson(installed.receiptPath, receipt);
+		const old = await createWindowsSelection(f.managedRoot, f.appPath, installed.installId);
+		await writeDesktopJson(f.selector, old);
+		expect((await f.getDesktopInstallationStatus()).state).toBe("ready");
+		expect((await f.ensureDesktopInstallation({ version: installed.version })).installId).toBe(old.installId);
+		await expect(f.ensureDesktopInstallation({ ...f.options, replaceOwner: true })).rejects.toThrow(
+			/finish all commands.*quarterdeck desktop uninstall.*quarterdeck desktop install/u,
+		);
+		expect(await readWindowsSelection(f.managedRoot)).toEqual(old);
+		expect(await readdir(join(f.appPath, "versions"))).toEqual([old.installId]);
+		expect((await f.validateDesktopInstallationForLaunch()).installId).toBe(old.installId);
+		expect(await f.uninstallDesktopInstallation()).toMatchObject({ removed: true });
+	});
+
+	it("rejects a v3-only candidate before draining or removing a verified missing root", async () => {
 		const f = await fixture();
 		await f.ensureDesktopInstallation(f.options);
+		const selected = await readWindowsSelection(f.managedRoot);
+		await rm(f.appPath, { recursive: true });
+		for (const file of ["Quarterdeck.exe", "host/resources/runtime/installation-admission.exe"])
+			await writeFile(join(f.options.from, file), f.earlyDispatcher);
+		f.acquireMutation.mockClear();
+		await expect(f.ensureDesktopInstallation(f.options)).rejects.toMatchObject({ code: "invalid_artifact" });
+		expect(f.acquireMutation).not.toHaveBeenCalled();
+		expect(await readWindowsSelection(f.managedRoot)).toEqual(selected);
+	});
+
+	it("migrates a verified fixed tree to a selected payload without moving the public path", async () => {
+		const f = await fixture();
+		const legacy = await seedLegacy(f);
+		expect((await f.validateDesktopInstallationForLaunch()).installId).toBe(legacy.installId);
+		const installed = await f.ensureDesktopInstallation(f.options);
+		expect(installed.installId).not.toBe(legacy.installId);
+		expect(installed).toMatchObject({
+			appPath: f.appPath,
+			physicalAppPath: windowsPayloadPath(f.appPath, installed.installId),
+			receiptPath: windowsReceiptPath(f.managedRoot, installed.installId),
+			cleanupPending: false,
+		});
+		expect(await readWindowsSelection(f.managedRoot)).toMatchObject({ installId: installed.installId });
+		await f.expectLaunch(installed);
+		await expect(lstat(join(f.appPath, "host"))).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it.each(["replaced", "absent"])("rejects an approved update if the selected generation is now %s", async (state) => {
+		const f = await fixture();
+		await f.ensureDesktopInstallation(f.options);
+		const expectedWindowsSelection = windowsSelectionSchema.parse(await readDesktopJson(f.selector));
+		if (state === "absent") {
+			expect(await f.uninstallDesktopInstallation()).toMatchObject({ removed: true });
+			expect(await readWindowsSelection(f.managedRoot)).toBeNull();
+		} else {
+			const next = await f.ensureDesktopInstallation({ ...f.options, expectedWindowsSelection });
+			expect(next.installId).not.toBe(expectedWindowsSelection.installId);
+			await f.expectLaunch(next);
+		}
+		const current = await readWindowsSelection(f.managedRoot);
+		f.acquireMutation.mockClear();
+		f.presentation.install.mockClear();
+		// The npm worker supplies the approved predecessor, not a --from candidate or ownership override.
+		await expect(
+			f.ensureDesktopInstallation({ version: f.options.version, expectedWindowsSelection }),
+		).rejects.toMatchObject({ code: "installation_changed" });
+		expect(f.download).not.toHaveBeenCalled();
+		expect(f.acquireMutation).not.toHaveBeenCalled();
+		expect(f.presentation.install).not.toHaveBeenCalled();
+		expect(await readWindowsSelection(f.managedRoot)).toEqual(current);
+	});
+
+	it("checks the full approved selector, not just the generation ID", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		const selection = windowsSelectionSchema.parse(await readDesktopJson(f.selector));
+		await expect(
+			f.ensureDesktopInstallation({
+				...f.options,
+				expectedWindowsSelection: { ...selection, receiptSha256: "0".repeat(64) },
+			}),
+		).rejects.toMatchObject({ code: "installation_changed" });
+		await f.expectLaunch(installed);
+	});
+
+	it("rechecks the approved selector under admission before publishing a staged replacement", async () => {
+		const f = await fixture();
+		await f.ensureDesktopInstallation(f.options);
+		const expectedWindowsSelection = windowsSelectionSchema.parse(await readDesktopJson(f.selector));
+		const release = vi.fn(async () => {});
+		f.presentation.install.mockClear();
+		f.acquireMutation.mockImplementationOnce(async () => {
+			await f.uninstallDesktopInstallation();
+			return release;
+		});
+		await expect(f.ensureDesktopInstallation({ ...f.options, expectedWindowsSelection })).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(release).toHaveBeenCalledOnce();
+		expect(f.presentation.install).not.toHaveBeenCalled();
+		expect(await f.getDesktopInstallationStatus()).toMatchObject({ state: "missing", pending: false });
+	});
+
+	it("rejects a hard-linked payload resource at launch even though the file bytes still match", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		await f.expectLaunch(installed);
+		const payload = windowsPayloadPath(f.appPath, installed.installId);
+		const alias = join(root, "outside.js");
+		await link(join(payload, "host/resources/runtime/dist/cli.js"), alias);
+		await expect(f.validateDesktopInstallationForLaunch()).rejects.toMatchObject({ code: "invalid_artifact" });
+		await rm(alias);
+		await f.expectLaunch(installed);
+	});
+
+	it.each(["0.9.99", "0.12.8-preview.1"])("rejects a semver downgrade to %s before download", async (version) => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		const selection = await readWindowsSelection(f.managedRoot);
+		// npm has already changed the owning CLI. Its own version check must succeed first.
+		const owner = { ...f.owner, identity: { ...f.owner.identity, version, buildId: randomUUID() } };
+		await writeDesktopJson(join(owner.packageRoot, "dist/build-manifest.json"), owner.identity);
+		await writeDesktopJson(join(owner.packageRoot, "package.json"), { name: "quarterdeck", version });
+		f.acquireMutation.mockClear();
+		await expect(f.ensureDesktopInstallation({ owner, version, replaceOwner: true })).rejects.toMatchObject({
+			code: "invalid_version",
+			message: expect.stringContaining(installed.version),
+		});
+		expect(f.download).not.toHaveBeenCalled();
+		expect(f.acquireMutation).not.toHaveBeenCalled();
+		expect(await readWindowsSelection(f.managedRoot)).toEqual(selection);
+	});
+
+	it("requires admission to repair a ready shortcut and rechecks the app under the lease", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
 		f.presentation.install.mockClear();
 		const release = vi.fn(async () => {});
 		f.acquireMutation.mockImplementationOnce(async () => {
-			await writeFile(join(f.appPath, "host/resources/app.asar"), "changed during admission");
+			const payload = windowsPayloadPath(f.appPath, installed.installId);
+			await writeFile(join(payload, "host/resources/app.asar"), "changed during admission");
 			return release;
 		});
 		await expect(f.ensureDesktopInstallation({ version: f.options.version })).rejects.toMatchObject({
@@ -215,11 +461,11 @@ describe("Windows installation transaction boundaries", () => {
 		async (action) => {
 			const f = await fixture();
 			const installed = await f.ensureDesktopInstallation(f.options);
-			const receipt = JSON.parse(await readFile(installed.receiptPath, "utf8"));
-			const replacement = JSON.stringify({ ...receipt, installId: randomUUID() });
-			f.presentation.install.mockClear();
+			let replacementId: string | undefined;
 			f.acquireMutation.mockImplementationOnce(async () => {
-				await writeFile(installed.receiptPath, replacement);
+				const replacement = await f.ensureDesktopInstallation(f.options);
+				replacementId = replacement.installId;
+				f.presentation.install.mockClear();
 				return async () => {};
 			});
 			await expect(
@@ -227,17 +473,44 @@ describe("Windows installation transaction boundaries", () => {
 					? f.ensureDesktopInstallation({ version: installed.version })
 					: f.uninstallDesktopInstallation(),
 			).rejects.toMatchObject({ code: "installation_changed" });
-			expect(await readFile(installed.receiptPath, "utf8")).toBe(replacement);
+			expect(replacementId).not.toBe(installed.installId);
+			expect((await f.validateDesktopInstallationForLaunch()).installId).toBe(replacementId);
 			expect(f.presentation.install).not.toHaveBeenCalled();
 			expect(f.presentation.uninstall).not.toHaveBeenCalled();
 		},
 	);
+
+	it("retains the exact pending presentation when an occupied retired generation refuses uninstall", async () => {
+		const f = await fixture();
+		const previous = await f.ensureDesktopInstallation(f.options);
+		f.presentation.install.mockRejectedValueOnce(new Error("unrelated shortcut"));
+		const selected = await f.ensureDesktopInstallation(f.options);
+		const intent = await readDesktopJson(f.journal);
+		const acquire = f.acquireMutation.getMockImplementation();
+		if (!acquire) throw new Error("Missing fixture admission");
+		f.acquireMutation.mockImplementation(async (helper, lock) => {
+			if (lock.endsWith(`generation-${previous.installId}.lock`)) throw new Error("retired generation busy");
+			return acquire(helper, lock);
+		});
+		await expect(f.uninstallDesktopInstallation()).rejects.toThrow("retired generation busy");
+		expect(await readDesktopJson(f.journal)).toEqual(intent);
+		expect(await f.getDesktopInstallationStatus()).toMatchObject({ pending: true });
+		expect((await readWindowsSelection(f.managedRoot))?.installId).toBe(selected.installId);
+		f.acquireMutation.mockImplementation(acquire);
+		expect(await f.uninstallDesktopInstallation()).toMatchObject({ removed: true });
+		await expect(lstat(f.journal)).rejects.toMatchObject({ code: "ENOENT" });
+	});
 
 	it("uninstalls a committed pair even if an unrelated shortcut prevented publication", async () => {
 		const f = await fixture();
 		f.presentation.install.mockRejectedValue(new Error("unrelated shortcut"));
 		const installed = await f.ensureDesktopInstallation(f.options);
 		expect(installed.cleanupPending).toBe(true);
+		expect(await readWindowsSelection(f.managedRoot)).toMatchObject({ installId: installed.installId });
+		expect(await readDesktopJson(f.journal)).toMatchObject({
+			schemaVersion: 3,
+			newSelector: { installId: installed.installId },
+		});
 		const marker = join(f.managedRoot, "admission.lock.launch-synthetic");
 		await writeFile(marker, "retain marker");
 		expect(await f.uninstallDesktopInstallation()).toMatchObject({ removed: true });
@@ -251,13 +524,17 @@ describe("Windows installation transaction boundaries", () => {
 		const f = await fixture();
 		const installed = await f.ensureDesktopInstallation(f.options);
 		f.presentation.uninstall.mockRejectedValueOnce(new Error("interrupted shortcut removal"));
+		// Interrupt immediate rollback as well, leaving a real pending uninstall for the repair path.
+		f.presentation.install.mockRejectedValueOnce(new Error("interrupted rollback"));
 		await expect(f.uninstallDesktopInstallation()).rejects.toThrow("interrupted shortcut removal");
+		expect(await readDesktopJson(f.journal)).toMatchObject({ schemaVersion: 3, newReceipt: null });
 		f.presentation.install.mockClear();
 		const release = vi.fn(async () => {});
 		f.acquireMutation.mockResolvedValueOnce(release);
-		expect(await f.ensureDesktopInstallation({ version: f.options.version })).toEqual(installed);
+		expect(await f.ensureDesktopInstallation({ version: installed.version })).toEqual(installed);
 		expect(f.presentation.install).toHaveBeenCalledOnce();
 		expect(f.presentation.install).toHaveBeenCalledBefore(release);
+		await f.expectLaunch(installed);
 		expect(f.download).not.toHaveBeenCalled();
 	});
 
@@ -284,31 +561,100 @@ describe("Windows installation transaction boundaries", () => {
 		},
 	);
 
-	it("keeps the original receipt if the same bytes were staged but never promoted", async () => {
+	it.each(["staged", "cleanupStaged", "windowsCleanup"])(
+		"keeps the original legacy receipt after interrupted rollback at %s",
+		async (phase) => {
+			const f = await fixture();
+			const oldReceipt = await seedLegacy(f);
+			const { id, stage } = await createStage(f.appPath);
+			// Identical bytes are not evidence of promotion if rollback already consumed the stage.
+			const candidate = join(stage, "Quarterdeck.app");
+			await cp(f.appPath, candidate, { recursive: true });
+			const directory = await lstat(candidate);
+			if (phase !== "staged") await rm(candidate, { recursive: true });
+			const helper = join(stage, "mutation-bootstrap.exe");
+			await cp(join(f.appPath, "host/resources/runtime/installation-admission.exe"), helper);
+			const { dev, ino } = await lstat(helper);
+			await writeDesktopJson(f.journal, {
+				schemaVersion: 1,
+				id,
+				stage,
+				oldReceipt,
+				newReceipt: { ...oldReceipt, installId: randomUUID() },
+				...(phase === "cleanupStaged" ? { cleanupStaged: { dev: directory.dev, ino: directory.ino } } : {}),
+				...(phase === "windowsCleanup" ? { windowsCleanup: { cleanupStaged: "f".repeat(64) } } : {}),
+				bootstrap: { dev, ino, sha256: await desktopFileSha256(helper) },
+			});
+			// Stop at the subsequent migration, after recovery has released the legacy lease.
+			f.acquireMutation.mockResolvedValueOnce(async () => {}).mockRejectedValueOnce(new Error("stop migration"));
+			await expect(f.ensureDesktopInstallation(f.options)).rejects.toThrow("stop migration");
+			expect(await readDesktopJson(f.selector)).toEqual(oldReceipt);
+			expect((await f.validateDesktopInstallationForLaunch()).installId).toBe(oldReceipt.installId);
+			await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+		},
+	);
+
+	it.each(["legacy", "selected", "payload"])(
+		"repairs a genuinely absent Windows %s without allowing launch during absence",
+		async (kind) => {
+			const f = await fixture();
+			if (kind === "legacy") await seedLegacy(f);
+			else await f.ensureDesktopInstallation(f.options);
+			const selected = await readWindowsSelection(f.managedRoot);
+			const removed = kind === "payload" && selected ? windowsPayloadPath(f.appPath, selected.installId) : f.appPath;
+			await rm(removed, { recursive: true });
+			await expect(f.validateDesktopInstallationForLaunch()).rejects.toThrow();
+			const installed = await f.ensureDesktopInstallation(f.options);
+			expect(installed.installId).not.toBe(selected?.installId);
+			expect(installed.windowsSelectorSha256).toBe(await desktopFileSha256(f.selector));
+			await f.expectLaunch(installed);
+		},
+	);
+
+	it("recovers an interrupted missing-payload uninstall without reopening a missing build", async () => {
 		const f = await fixture();
 		const installed = await f.ensureDesktopInstallation(f.options);
-		f.presentation.install.mockRejectedValueOnce(new Error("interrupted"));
-		const replacement = await f.ensureDesktopInstallation(f.options);
-		const journal = JSON.parse(await readFile(f.journal, "utf8"));
-		// Reconstruct the durable state just after journal publication, before either rename.
-		await rename(f.appPath, join(journal.stage, "Quarterdeck.app"));
-		await rename(join(journal.stage, "backup.app"), f.appPath);
-		await writeFile(installed.receiptPath, JSON.stringify(journal.oldReceipt));
-		expect(replacement.installId).not.toBe(installed.installId);
-		expect(await f.ensureDesktopInstallation({ version: installed.version })).toEqual(installed);
+		await rm(windowsPayloadPath(f.appPath, installed.installId), { recursive: true });
+		f.presentation.uninstall.mockRejectedValueOnce(new Error("interrupted removal"));
+		await expect(f.uninstallDesktopInstallation()).rejects.toThrow("interrupted removal");
+		expect(await readDesktopJson(f.journal)).toMatchObject({ schemaVersion: 4 });
+		expect(await f.getDesktopInstallationStatus()).toMatchObject({ pending: true });
+		await f.uninstallDesktopInstallation();
+		expect(await f.getDesktopInstallationStatus()).toMatchObject({ state: "missing", pending: false });
+	});
+
+	it("binds the pre-build link to verified absence, legacy or selector bytes through exclusive admission", async () => {
+		const f = await fixture();
+		await seedLegacy(f);
+		const expectedWindowsLinkPredecessor = `legacy:${await desktopFileSha256(f.selector)}`;
+		await expect(
+			f.ensureDesktopInstallation({ ...f.options, expectedWindowsLinkPredecessor: "absent" }),
+		).rejects.toMatchObject({ code: "installation_changed" });
+		const installed = await f.ensureDesktopInstallation({ ...f.options, expectedWindowsLinkPredecessor });
+		await expect(f.ensureDesktopInstallation({ ...f.options, expectedWindowsLinkPredecessor })).rejects.toMatchObject(
+			{ code: "installation_changed" },
+		);
+		const selected = `selector:${await desktopFileSha256(f.selector)}`;
+		f.acquireMutation.mockImplementationOnce(async () => {
+			await rm(f.selector);
+			return async () => {};
+		});
+		await expect(
+			f.ensureDesktopInstallation({ ...f.options, expectedWindowsLinkPredecessor: selected }),
+		).rejects.toMatchObject({ code: "installation_changed" });
+		expect(await readDesktopJson(installed.receiptPath)).toMatchObject({ installId: installed.installId });
+		await expect(lstat(f.journal)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("refuses a transaction from another owner that appeared during admission", async () => {
 		const f = await fixture();
 		f.presentation.install.mockRejectedValueOnce(new Error("interrupted"));
-		const installed = await f.ensureDesktopInstallation(f.options);
+		await f.ensureDesktopInstallation(f.options);
 		const journal = JSON.parse(await readFile(f.journal, "utf8"));
 		journal.newReceipt.owner.prefix = join(root, "other-prefix");
 		await rm(f.journal);
-		await rm(installed.receiptPath);
 		f.presentation.install.mockClear();
 		f.acquireMutation.mockImplementationOnce(async () => {
-			await writeFile(installed.receiptPath, JSON.stringify(journal.newReceipt));
 			await writeFile(f.journal, JSON.stringify(journal));
 			return async () => {};
 		});
@@ -344,7 +690,9 @@ describe("Windows installation transaction boundaries", () => {
 			await expect(f.uninstallDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
 			expect(f.acquireMutation).not.toHaveBeenCalled();
 			expect(JSON.parse(await readFile(installed.receiptPath, "utf8")).installId).toBe(installed.installId);
-			await expect(readFile(join(moved, "Quarterdeck/Quarterdeck.exe"))).resolves.toHaveLength(70);
+			expect(await readFile(join(moved, "Quarterdeck/Quarterdeck.exe"))).toEqual(
+				await readFile(join(f.options.from, "Quarterdeck.exe")),
+			);
 		},
 	);
 });

@@ -1,5 +1,6 @@
 import type { DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
 import type { DesktopDistributionMode } from "./receipt.js";
+import type { WindowsSelection } from "./windows-selection.js";
 
 export type DesktopInstallationArchitecture = "arm64" | "x64";
 
@@ -13,11 +14,22 @@ export interface EnsureDesktopInstallationOptions {
 	from?: string;
 	owner?: DesktopInstallationOwner;
 	replaceOwner?: boolean;
+	/** An authenticated updater's additional precondition, never a source of launch authority. */
+	expectedWindowsSelection?: WindowsSelection;
+	/** Paired source links pin the pre-build selector, legacy receipt, or verified absence. */
+	expectedWindowsLinkPredecessor?: string;
 	onProgress?: (progress: DesktopInstallationProgress) => void;
 }
 
 export interface DesktopInstallation {
+	/** Stable public path used by CLI, shortcut and update verification. */
 	appPath: string;
+	/** Pinned Windows payload, never a moving alias. */
+	physicalAppPath?: string;
+	/** Digest of the exact canonical selector verified for this Windows launch. */
+	windowsSelectorSha256?: string;
+	/** Receipt-pinned native module that restricts the inherited active-use handle. */
+	windowsAdmissionIsolationSha256?: string;
 	version: string;
 	arch: DesktopInstallationArchitecture;
 	source: "release" | "local";

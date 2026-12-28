@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { buildGitCommandArgs, resolveWindowsCompatibleCommand } from "../../src/core";
 import { buildQuarterdeckRuntimeUrl } from "../../src/core/runtime-endpoint";
@@ -882,7 +883,7 @@ function serveModelCatalog(): void {
 	});
 }
 
-async function recordInvocation(historyPresent: boolean): Promise<void> {
+async function recordInvocation(historyPresent: boolean, heldBeforeSessionStart = false): Promise<void> {
 	const sessionInstanceId = process.env.QUARTERDECK_HOOK_SESSION_INSTANCE_ID;
 	if (provider === "claude" || !process.env.QUARTERDECK_HOOK_TASK_ID || !sessionInstanceId) return;
 	const stateHome = process.env.QUARTERDECK_STATE_HOME;
@@ -898,7 +899,9 @@ async function recordInvocation(historyPresent: boolean): Promise<void> {
 			providerSessionId: sessionId,
 			resumeKind: invocation.resumeKind,
 			requestedSessionId,
+			promptPresent: invocation.prompt.length > 0,
 			historyPresent,
+			...(heldBeforeSessionStart && { heldBeforeSessionStart: true as const }),
 		},
 	});
 }
@@ -923,9 +926,19 @@ async function main(): Promise<void> {
 			);
 		}
 		const historyPresent = await hasFakeCodexHistory(historyPath, sessionId);
-		await recordInvocation(historyPresent);
+		const hold =
+			historyPresent &&
+			invocation.resumeKind === "targeted" &&
+			process.env.QUARTERDECK_AGENT_LAB_HOLD_CODEX_RESUME === "1";
+		await recordInvocation(historyPresent, hold);
 		if (invocation.resumeKind === "targeted" && !historyPresent) {
 			throw new Error("Fake Codex targeted resume requires matching fixture-local history.");
+		}
+		if (hold) {
+			// One hidden relaunch quits while both automatic resumes are waiting for their first hook.
+			// Never release readiness on a timer: a missing Quit must fail rather than silently proceed.
+			await delay(60_000);
+			throw new Error("Fake Codex was not stopped during the held resume.");
 		}
 	}
 	if (await consumeResumeFailureMarker()) {

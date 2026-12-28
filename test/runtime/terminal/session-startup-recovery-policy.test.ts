@@ -108,6 +108,27 @@ describe("deriveStartupRecoveryPolicy", () => {
 		});
 	});
 
+	it("preserves a failed turn when replacing its open chat, but leaves a processless failure alone", () => {
+		const summary = createTestTaskSessionSummary({
+			state: "awaiting_review",
+			reviewReason: "error",
+			pid: 100,
+			resumeSessionId: "saved-chat",
+			latestHookActivity: { hookEventName: "StopFailure" },
+		});
+		expect(deriveStartupRecoveryPolicy(summary).required).toBe(true);
+		expect(deriveStartupRecoveryPolicy({ ...summary, pid: null, startupRecoveryRequired: true })).toMatchObject({
+			required: true,
+			semanticState: { reviewReason: "error", latestHookActivity: { hookEventName: "StopFailure" } },
+		});
+		expect(deriveStartupRecoveryPolicy({ ...summary, pid: null }).required).toBe(false);
+	});
+
+	it("never reopens an idle task on the strength of a stale handoff", () => {
+		const summary = createTestTaskSessionSummary({ state: "idle", startupRecoveryRequired: true });
+		expect(deriveStartupRecoveryPolicy(summary)).toMatchObject({ required: false, semanticState: null });
+	});
+
 	it("honors a durable recovery handoff after process ownership was already cleared", () => {
 		const policy = deriveStartupRecoveryPolicy(
 			createTestTaskSessionSummary({

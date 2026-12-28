@@ -7,10 +7,11 @@ import { type RuntimeTaskSessionSummary, runtimeTaskSessionSummarySchema } from 
 export async function readDesktopTaskSession(
 	stateHome: string,
 	taskId: string,
+	projectId?: string,
 ): Promise<RuntimeTaskSessionSummary | null> {
 	const projectsRoot = join(stateHome, "projects");
 	for (const entry of await readdir(projectsRoot, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
+		if (!entry.isDirectory() || (projectId !== undefined && entry.name !== projectId)) continue;
 		let payload: unknown;
 		try {
 			const path = join(projectsRoot, entry.name, "sessions.json");

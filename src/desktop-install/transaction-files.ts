@@ -25,21 +25,27 @@ export async function syncDesktopDirectory(path: string): Promise<void> {
 	}
 }
 
-export async function writeDesktopJson(path: string, value: unknown): Promise<void> {
-	const temporary = join(dirname(path), `.json-${randomUUID()}`);
+export async function writeDesktopJson(
+	path: string,
+	value: unknown,
+	temporaryDirectory = dirname(path),
+): Promise<void> {
+	const temporary = join(temporaryDirectory, `.json-${randomUUID()}`);
 	const file = await open(temporary, "wx", 0o600);
 	try {
-		await file.writeFile(`${JSON.stringify(value, null, "\t")}\n`);
-		await file.sync();
-	} finally {
-		await file.close();
-	}
-	try {
+		try {
+			await file.writeFile(`${JSON.stringify(value, null, "\t")}\n`);
+			await file.sync();
+		} finally {
+			await file.close();
+		}
 		await rename(temporary, path);
-		await syncDesktopDirectory(dirname(path));
-	} finally {
-		await rm(temporary, { force: true });
+	} catch (error) {
+		await rm(temporary, { force: true }).catch(() => {});
+		throw error;
 	}
+	await syncDesktopDirectory(dirname(path));
+	if (temporaryDirectory !== dirname(path)) await syncDesktopDirectory(temporaryDirectory);
 }
 
 export async function copyDesktopFileAtomic(source: string, destination: string): Promise<void> {
