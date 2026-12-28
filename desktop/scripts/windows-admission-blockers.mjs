@@ -13,11 +13,14 @@ export function formatWindowsAdmissionBlockers(stdout) {
 		!blockers ||
 		Object.keys(report).length !== 1 ||
 		typeof blockers !== "object" ||
-		Object.keys(blockers).length !== 2
+		Object.keys(blockers).length !== (Object.hasOwn(blockers, "hints") ? 3 : 2)
 	)
 		return "";
-	const { pids, incomplete } = blockers;
+	const { pids, incomplete, hints = 0 } = blockers;
 	if (
+		!Number.isInteger(hints) ||
+		hints < 0 ||
+		hints > 7 ||
 		typeof incomplete !== "boolean" ||
 		!Array.isArray(pids) ||
 		pids.length === 0 ||
@@ -26,5 +29,13 @@ export function formatWindowsAdmissionBlockers(stdout) {
 		new Set(pids).size !== pids.length
 	)
 		return "";
-	return ` Windows still sees these PIDs in Quarterdeck launch jobs: ${pids.join(", ")}.${incomplete ? " The list may be incomplete." : ""} Use Task Manager’s Details tab to identify apps you can close normally. Do not end the launcher or its cleanup helper. PIDs can change, and this list does not prove which process holds the installation lock.`;
+	// Fixed categories only. Native image names are hints, not proof of ownership.
+	const guidance = [
+		hints & 1 ? " A browser appears in the job and may still be running in the background." : "",
+		hints & 2
+			? " A Visual C++ telemetry helper (vctip.exe) appears in the job. Let builds finish before retrying."
+			: "",
+		hints & 4 ? " An editor appears in the job. Save work before closing it normally." : "",
+	].join("");
+	return `${guidance} Windows still sees these PIDs in Quarterdeck launch jobs: ${pids.join(", ")}.${incomplete ? " The list may be incomplete." : ""} Use Task Manager’s Details tab to identify apps you can close normally. Do not end the launcher or its cleanup helper. PIDs can change, and this list does not prove which process holds the installation lock.`;
 }

@@ -261,14 +261,18 @@ describe("dependency workflow preflight", () => {
 		return options;
 	}
 
-	it("skips a verified unchanged link without bypassing admission or full app status", async () => {
+	it("verifies an unchanged pair without exclusive admission, but fences a rebuild even on a cache hit", async () => {
 		const calls = [];
 		const options = await reusableLinkFixture(calls);
-		options.checkWindowsLinkAdmission.mockClear();
+		options.checkWindowsLinkAdmission.mockClear().mockRejectedValue(new Error("job busy"));
 		await linkCheckout(checkoutRoot, options);
 		expect(calls).toEqual([]);
-		expect(options.checkWindowsLinkAdmission).toHaveBeenCalledOnce();
+		expect(options.checkWindowsLinkAdmission).not.toHaveBeenCalled();
 		expect(options.readDesktopStatus).toHaveBeenCalledOnce();
+		await expect(linkCheckout(checkoutRoot, { ...options, forceRebuild: true })).rejects.toThrow("job busy");
+		options.readDesktopStatus.mockResolvedValueOnce({ state: "changed" });
+		await expect(linkCheckout(checkoutRoot, options)).rejects.toThrow("job busy");
+		expect(calls).toEqual([]);
 	});
 
 	it("reuses the installed bytes of unchanged in-place tracked edits, not a new edit", async () => {
@@ -548,7 +552,13 @@ describe("dependency workflow preflight", () => {
 		const message = formatWindowsAdmissionBlockers(JSON.stringify(valid));
 		expect(message).toContain("123, 456");
 		expect(message).toContain("incomplete");
+		const hints = formatWindowsAdmissionBlockers(JSON.stringify({ blockers: { ...valid.blockers, hints: 7 } }));
+		expect(hints).toContain("A browser appears");
+		expect(hints).toContain("vctip.exe");
+		expect(hints).toContain("An editor appears");
 		for (const unexpected of [
+			{ blockers: { ...valid.blockers, hints: 8 } },
+			{ blockers: { ...valid.blockers, hints: "private" } },
 			{ ...valid, handle: "abc" },
 			{ blockers: { ...valid.blockers, commandLine: "private" } },
 			{ blockers: { ...valid.blockers, pids: [123, 123] } },

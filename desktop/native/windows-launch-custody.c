@@ -173,9 +173,25 @@ QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
 #define BLOCKER_PID_LIMIT 16
 #define JOB_PID_CAPACITY 64
 
+/* Display hints only. Never emit paths or trust image names for drain, ownership or signalling. */
+static unsigned blocker_hint(HANDLE process) {
+    wchar_t path[32768];
+    DWORD capacity = ARRAYSIZE(path);
+    if (!QueryFullProcessImageNameW(process, 0, path, &capacity)) return 0;
+    const wchar_t *name = wcsrchr(path, L'\\');
+    if (!name) return 0;
+    ++name;
+    if (!_wcsicmp(name, L"firefox.exe") || !_wcsicmp(name, L"chrome.exe") ||
+        !_wcsicmp(name, L"msedge.exe") || !_wcsicmp(name, L"brave.exe")) return 1;
+    if (!_wcsicmp(name, L"vctip.exe")) return 2;
+    if (!_wcsicmp(name, L"Code.exe") || !_wcsicmp(name, L"devenv.exe") ||
+        !_wcsicmp(name, L"Cursor.exe")) return 4;
+    return 0;
+}
+
 /* Job names are only lookup hints from matching filenames. Only report PIDs
  * enumerated by Windows and still confirmed in that exact job at inspection. */
-static BOOL collect_job_pids(HANDLE job, DWORD *pids, unsigned *count) {
+static BOOL collect_job_pids(HANDLE job, DWORD *pids, unsigned *count, unsigned *hints) {
     union {
         JOBOBJECT_BASIC_PROCESS_ID_LIST list;
         BYTE storage[FIELD_OFFSET(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) + JOB_PID_CAPACITY * sizeof(ULONG_PTR)];
@@ -191,11 +207,13 @@ static BOOL collect_job_pids(HANDLE job, DWORD *pids, unsigned *count) {
         unsigned previous = 0;
         while (previous < *count && pids[previous] != pid) ++previous;
         if (previous < *count) continue;
-        if (*count == BLOCKER_PID_LIMIT) return FALSE;
         HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         BOOL member = FALSE;
-        if (process && IsProcessInJob(process, job, &member) && member) pids[(*count)++] = pid;
-        else complete = FALSE;
+        if (process && IsProcessInJob(process, job, &member) && member) {
+            *hints |= blocker_hint(process);
+            if (*count < BLOCKER_PID_LIMIT) pids[(*count)++] = pid;
+            else complete = FALSE;
+        } else complete = FALSE;
         if (process) CloseHandle(process);
     }
     return complete;
@@ -203,7 +221,7 @@ static BOOL collect_job_pids(HANDLE job, DWORD *pids, unsigned *count) {
 
 void quarterdeck_report_launch_blockers(const wchar_t *lock) {
     DWORD pids[BLOCKER_PID_LIMIT];
-    unsigned count = 0, scanned = 0;
+    unsigned count = 0, scanned = 0, hints = 0;
     BOOL incomplete = TRUE;
     wchar_t pattern[32768];
     const wchar_t *slash = wcsrchr(lock, L'\\');
@@ -232,7 +250,7 @@ void quarterdeck_report_launch_blockers(const wchar_t *lock) {
                     continue;
                 }
                 HANDLE job = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, name);
-                if (!job || !collect_job_pids(job, pids, &count)) incomplete = TRUE;
+                if (!job || !collect_job_pids(job, pids, &count, &hints)) incomplete = TRUE;
                 if (job) CloseHandle(job);
             } while (FindNextFileW(search, &entry));
             if (GetLastError() != ERROR_NO_MORE_FILES) incomplete = TRUE;
@@ -241,7 +259,9 @@ void quarterdeck_report_launch_blockers(const wchar_t *lock) {
     }
     printf("{\"blockers\":{\"pids\":[");
     for (unsigned i = 0; i < count; ++i) printf("%s%lu", i ? "," : "", pids[i]);
-    printf("],\"incomplete\":%s}}\n", incomplete ? "true" : "false");
+    printf("],\"incomplete\":%s", incomplete ? "true" : "false");
+    if (hints) printf(",\"hints\":%u", hints);
+    printf("}}\n");
 }
 
 static int wait_for_job(HANDLE job, DWORD expected_active) {

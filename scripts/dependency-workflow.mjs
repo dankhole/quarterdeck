@@ -244,7 +244,6 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		pairedDesktopInstall: true,
 	});
 	const checkAdmission = options.checkWindowsLinkAdmission ?? assertWindowsLinkAdmissionAvailable;
-	await checkAdmission({ platform: options.platform });
 	const resolvedCheckout = await realpath(checkoutRoot);
 	const platform = options.platform ?? process.platform;
 	const readInputs = () => captureLinkedBuildInputs(resolvedCheckout);
@@ -292,6 +291,9 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 			// The memo only proposes reuse. The normal workflow still owns repair.
 		}
 	}
+	// A verified no-op needs no exclusive access. Every repair or rebuild still
+	// checks before touching dependencies, dist, the npm slot or the installed app.
+	await checkAdmission({ platform: options.platform });
 	// Authorization stays in this invocation, never in an inherited environment flag.
 	await (options.buildDesktop ?? buildDesktopCheckout)(checkoutRoot, {
 		...options,

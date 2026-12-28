@@ -17,7 +17,7 @@ typedef enum {
 
 int quarterdeck_private_handle(HANDLE file);
 int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent);
-/* Emits a bounded PID-only snapshot; never evidence of admission or drain. */
+/* Bounded PIDs and fixed category hints; never evidence of admission or drain. */
 void quarterdeck_report_launch_blockers(const wchar_t *lock);
 QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock);
 int quarterdeck_watch_launch(const wchar_t *launcher, const wchar_t *job, const wchar_t *marker,
