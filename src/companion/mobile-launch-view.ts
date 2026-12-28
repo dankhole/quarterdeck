@@ -74,6 +74,7 @@ export const mobileLaunchCss = `${mobileNewTaskCss}
 export function buildMobileLaunchViewJs(): string {
 	return `
     let launchScope = null;
+    let launchDefaultId = null;
     let launchGeneration = 0;
     let launchCatalog = null;
     let launchLoading = false;
@@ -92,10 +93,10 @@ export function buildMobileLaunchViewJs(): string {
     function launchScopeNow() {
       return currentSnapshot && launchAgents.includes(currentSnapshot.launchAgentId) ? formScopeNow() : null;
     }
-    function sameLaunchScope(scope) {
-      const now = formScopeNow();
-      return !!now && !!scope && now.projectId === scope.projectId && now.projectToken === scope.projectToken && now.epoch === scope.epoch;
+    function sameLaunchProject(scope) {
+      return !!scope && scope.projectId === snapshotProjectId(currentSnapshot) && scope.projectToken === snapshotProjectToken(currentSnapshot);
     }
+    function sameLaunchScope(scope) { return sameLaunchProject(scope) && scope.epoch === epoch; }
     function launchOption(value, label) { const option = node('option', label); option.value = value; return option; }
     // Provider is part of identity: Pi catalogs can contain identical IDs at different providers.
     function launchModelKey(model) { return JSON.stringify([model.id, model.provider || '']); }
@@ -186,7 +187,21 @@ export function buildMobileLaunchViewJs(): string {
       launchEl('model').setAttribute('aria-busy', String(launchLoading));
       launchEl('note').textContent = message;
     }
+    function invalidateLaunchCatalog() {
+      ++launchGeneration;
+      launchCatalog = null; launchLoading = false;
+      setLaunchNote('');
+    }
+    function interruptLaunchRead() {
+      if (!launchScope) return;
+      // Neither a queued read nor a previously loaded catalog survives a connection change.
+      invalidateLaunchCatalog();
+      refreshLaunchModels(launchEl('model').value, launchEl('thinking').value);
+      launchEl('agent').disabled = launchEl('model').disabled = launchEl('thinking').disabled = true;
+      setLaunchNote('Close and reopen New task to review the settings.');
+    }
     async function fetchLaunchModels(agentId) {
+      if (!sameLaunchScope(launchScope)) return;
       const scope = launchScopeNow();
       const generation = ++launchGeneration;
       const selectedModel = launchEl('model').value, selectedThinking = launchEl('thinking').value;
@@ -200,22 +215,21 @@ export function buildMobileLaunchViewJs(): string {
         setLaunchNote('Models unavailable. Defaults still work.');
         return;
       }
+      let body;
       try {
         const result = await request('/mobile', { kind:'models', projectId:scope.projectId, projectToken:scope.projectToken, agentId }, scope.epoch);
-        if (generation !== launchGeneration || !sameLaunchScope(scope) || (launchEl('agent').value || currentSnapshot.launchAgentId) !== agentId) return;
-        const body = result.body;
-        if (!matchesProjectResponse(body, 'models', scope.projectId, scope.projectToken) || body.agentId !== agentId || !Array.isArray(body.models) || !Array.isArray(body.levels)) throw unexpectedResponse();
-        launchCatalog = body;
-        launchLoading = false;
-        refreshLaunchModels(launchEl('model').value, launchEl('thinking').value);
-        setLaunchNote('');
+        body = result.body;
       } catch (error) {
-        if (generation !== launchGeneration || !sameLaunchScope(scope)) return;
-        launchLoading = false;
-        refreshLaunchModels(launchEl('model').value, launchEl('thinking').value);
-        if (pairingEnded(error)) { endPairing(); return; }
-        setLaunchNote('Models unavailable. Defaults still work.');
+        if (generation === launchGeneration && sameLaunchScope(scope) && pairingEnded(error)) { endPairing(); return; }
       }
+      if (generation !== launchGeneration || !sameLaunchScope(scope)) return;
+      launchLoading = false;
+      // A snapshot ahead of this read in the relay queue may have changed the default.
+      if ((launchEl('agent').value || currentSnapshot.launchAgentId) !== agentId) { syncLaunchAgent(); return; }
+      if (matchesProjectResponse(body, 'models', scope.projectId, scope.projectToken) && body.agentId === agentId &&
+          Array.isArray(body.models) && Array.isArray(body.levels)) launchCatalog = body;
+      refreshLaunchModels(launchEl('model').value, launchEl('thinking').value);
+      setLaunchNote(launchCatalog ? '' : 'Models unavailable. Defaults still work.');
     }
     function bindLaunchOptions() {
       if (launchBound) return;
@@ -226,6 +240,7 @@ export function buildMobileLaunchViewJs(): string {
         // A different agent's catalog can never authorize the old agent's model or level.
         launchEl('model').value = '';
         launchEl('thinking').value = '';
+        if (!launchScopeNow()) { syncLaunchAgent(true); return; }
         refreshLaunchChoiceSummary();
         void fetchLaunchModels(agent.value || currentSnapshot.launchAgentId);
       };
@@ -241,7 +256,7 @@ export function buildMobileLaunchViewJs(): string {
     }
     function resetLaunchOptions() {
       ++launchGeneration;
-      launchScope = null; launchCatalog = null; launchLoading = false;
+      launchScope = null; launchDefaultId = null; launchCatalog = null; launchLoading = false;
       workspaceScope = null; workspaceBaseRef = null; workspaceOffered = false;
       const root = launchEl('options');
       if (!root) return;
@@ -262,37 +277,54 @@ export function buildMobileLaunchViewJs(): string {
       const scope = formScopeNow();
       if (!scope) { resetLaunchOptions(); return; }
       bindLaunchOptions();
-      if (!sameLaunchScope(launchScope)) resetLaunchOptions();
-      if (!sameLaunchScope(workspaceScope) || workspaceBaseRef !== workspaceBaseNow()) {
+      if (!sameLaunchProject(launchScope)) resetLaunchOptions();
+      else if (!sameLaunchScope(launchScope)) invalidateLaunchCatalog();
+      if (!sameLaunchProject(workspaceScope) || workspaceBaseRef !== workspaceBaseNow()) {
         byId('new-task-workspace').value = 'shared';
         workspaceOffered = Object.hasOwn(currentSnapshot, 'workspace');
         workspaceBaseRef = workspaceBaseNow();
       }
       workspaceScope = scope;
       launchScope = scope;
-      const hasLaunch = !!launchScopeNow();
-      root.hidden = !hasLaunch && !workspaceOffered;
-      byId('toggle-model-settings').hidden = root.hidden;
-      launchEl('model-settings').hidden = !hasLaunch;
       refreshWorkspace();
-      refreshLaunchChoiceSummary();
-      if (!hasLaunch) return;
-      // The blank option still names the actual default, and its model controls are usable.
+      syncLaunchAgent(true);
+    }
+    function syncLaunchAgent(opening = false) {
+      if (!sameLaunchScope(launchScope)) return;
+      const defaultId = launchScopeNow() ? currentSnapshot.launchAgentId : null;
+      if (!opening && defaultId === launchDefaultId) return;
       const agentSelect = launchEl('agent');
-      const currentAgent = agentSelect.value;
-      const defaultId = currentSnapshot.launchAgentId;
-      agentSelect.replaceChildren(launchOption('', launchNames[defaultId]), ...launchAgents
-        .filter(id => id !== defaultId || id === currentAgent).map(id => launchOption(id, launchNames[id])));
-      agentSelect.value = currentAgent;
+      // A pinned model or level already implies its agent in readLaunchChoice. Make that
+      // agent explicit rather than discarding the draft or reinterpreting it for a new default.
+      const pinned = launchEl('model').value || launchEl('thinking').value;
+      const currentAgent = agentSelect.value || (pinned && launchDefaultId !== defaultId ? launchDefaultId : '');
+      const changed = !defaultId || !launchDefaultId || (!currentAgent && defaultId !== launchDefaultId);
+      launchDefaultId = defaultId;
+      const root = launchEl('options');
+      // If discovery disappears, a pinned agent must remain visible and explicitly clearable.
+      const hideAgent = !defaultId && !currentAgent;
+      root.hidden = hideAgent && !workspaceOffered;
+      byId('toggle-model-settings').hidden = root.hidden;
+      launchEl('model-settings').hidden = hideAgent;
+      if (changed) invalidateLaunchCatalog();
+      agentSelect.disabled = false;
+      const agents = defaultId ? launchAgents.filter(id => id !== defaultId || id === currentAgent) : currentAgent ? [currentAgent] : [];
+      agentSelect.replaceChildren(launchOption('', launchNames[defaultId] || 'Use project default'),
+        ...agents.map(id => launchOption(id, launchNames[id] + (defaultId ? '' : ' (unavailable)'))));
+      agentSelect.value = currentAgent || '';
       refreshLaunchModels(launchEl('model').value, launchEl('thinking').value);
-      refreshLaunchChoiceSummary();
-      // Catalog reads happen only when settings expand or the agent changes.
-      if (!byId('mobile-launch-fields').hidden && !launchCatalog && !launchLoading) void fetchLaunchModels(launchEl('agent').value || defaultId);
+      if (!defaultId) {
+        if (currentAgent) setLaunchNote('Agent unavailable. Choose Use project default to clear these launch choices.');
+        return;
+      }
+      // Never discover models for a closed form, collapsed settings or an unrelated snapshot.
+      if ((opening || (newTaskDialog.open && changed)) && !byId('mobile-launch-fields').hidden && !launchCatalog && !launchLoading)
+        void fetchLaunchModels(currentAgent || defaultId);
     }
     function readLaunchChoice() {
       const scope = launchScopeNow();
       const root = launchEl('options');
-      if (!root || root.hidden || launchEl('model-settings').hidden) return undefined;
+      if (!root || root.hidden || launchEl('model-settings').hidden) return launchEl('agent')?.value ? null : undefined;
       if (!scope || !sameLaunchScope(launchScope)) return null;
       const explicitAgent = launchEl('agent').value;
       const agentId = explicitAgent || currentSnapshot.launchAgentId;

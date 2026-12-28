@@ -189,6 +189,7 @@ export function buildMobileUiJs(): string {
     }
     function recoverSafeReads(message = 'Connection interrupted. Reconnecting…') {
       if (!pageVisible || !active()) return;
+      clearHintCycle();
       connection.state = 'reconnecting';
       announceConnection(message, 'reconnecting');
       syncSelectedTask(currentSnapshot);
@@ -344,6 +345,7 @@ export function buildMobileUiJs(): string {
       currentSnapshot = snapshot;
       renderProjectPicker(snapshot);
       if (newTaskDialog.open && !createScope) prepareCreateScope();
+      else if (newTaskDialog.open) syncLaunchAgent();
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
       inboxEmpty.textContent = renderGroupedTasks(conversationList, snapshotTasks(snapshot)) ? '' : 'No tasks yet.';
       renderProjectIdentity(byId('trash-project-badge'), snapshotProjectName(snapshot), snapshotProjectId(snapshot));
@@ -507,10 +509,10 @@ export function buildMobileUiJs(): string {
         const taskChanged = priorTask && nextTask && JSON.stringify([priorTask.indicator, priorTask.preview, priorTask.canInput, taskSession(priorTask), taskLaunch(priorTask)]) !==
           JSON.stringify([nextTask.indicator, nextTask.preview, nextTask.canInput, taskSession(nextTask), taskLaunch(nextTask)]);
         const reconnected = connection.state !== 'connected';
+        connection.state = 'connected';
         render(result.body);
         reconnectAttempt = 0;
         clearTimer('reconnect');
-        connection.state = 'connected';
         announceConnection('Online', 'connected');
         if (selectedTask && (reconnected || taskChanged)) scheduleConversation(0);
         if (!quiet) warnPending('');
@@ -903,6 +905,7 @@ export function buildMobileUiJs(): string {
           if ((status === 'completed' || status === 'completed_with_warning') && inputDraft) clearSentDraft(inputDraft.task, inputDraft.text);
           if (status === 'completed' || status === 'completed_with_warning' || status === 'failed' || status === 'superseded') {
             forgetOperation(item.id);
+            syncTrashControls();
             if (pendingTrash?.operationId === item.id) {
               if (status === 'completed' || status === 'completed_with_warning') closeTrashedTask(pendingTrash);
               pendingTrash = null;
@@ -937,7 +940,7 @@ export function buildMobileUiJs(): string {
       pushEnabled = false; clearHintCycle(); clearHintThread();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
       if (taskActions.open) taskActions.close();
-      closeLiveSettings();
+      closeLiveSettings(); interruptLaunchRead();
       if (state === 'ended') { listActions = false; activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); pendingInputDrafts.clear(); inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
@@ -1019,17 +1022,18 @@ export function buildMobileUiJs(): string {
     function dirty() {
       if (!pushEnabled || !pageVisible || !commandsAvailable()) return;
       if (hintCycle) {
-        if (hintCycle.phase === 'late' || hintCycle.reading) hintCycle.duringLate = true;
+        // Only hints before the leading read starts are covered by that read. Coalesce
+        // everything after it starts, including the trailing delay, into one more cycle.
+        if (hintCycle.started) hintCycle.pending = true;
         return;
       }
-      const cycle = { epoch, phase:'leading', reading:false, duringLate:false, waitingForBootstrap:false, leadingThreadRead:false };
+      const cycle = { epoch, started:false, pending:false, waitingForBootstrap:false, leadingThreadRead:false };
       hintCycle = cycle;
       hintTimer = setTimeout(() => void reconcileHint(cycle, false), 80);
     }
     async function reconcileHint(cycle, late) {
       if (hintCycle !== cycle || cycle.epoch !== epoch || !pageVisible || !pushEnabled || !commandsAvailable()) return;
       if (bootstrapInFlight) { cycle.waitingForBootstrap = true; return; }
-      cycle.phase = late ? 'late' : 'leading';
       const captured = epoch;
       try {
         if (late) {
@@ -1037,27 +1041,27 @@ export function buildMobileUiJs(): string {
           requestHintThread(cycle.leadingThreadRead);
           return;
         }
-        cycle.reading = true;
+        cycle.started = true;
+        cycle.pending = false;
         if (!currentProject) {
           const projects = await readProjects(captured);
           if (!sameScope(captured) || hintCycle !== cycle || !pageVisible) return;
           if (!adoptProjects(projects)) { scheduleSnapshot(); return; }
         }
         const loaded = await loadSnapshot(currentProject.id, true);
+        if (hintCycle !== cycle || !pageVisible) return;
         if (homeScreen === 'activity') void readActivity();
-        if (loaded && hintCycle === cycle && selectedTask && pageVisible) cycle.leadingThreadRead = requestHintThread();
+        if (loaded && selectedTask) cycle.leadingThreadRead = requestHintThread();
       } catch (error) {
         if (pairingEnded(error)) endPairing();
         else if (!(error && error.stale) && hintCycle === cycle) recoverSafeReads();
       } finally {
         if (hintCycle !== cycle) return;
-        cycle.reading = false;
         if (!pageVisible || !pushEnabled || !commandsAvailable()) { clearHintCycle(); return; }
         if (!late) lateHintTimer = setTimeout(() => void reconcileHint(cycle, true), 2500);
         else {
-          const another = cycle.duringLate;
           clearHintCycle();
-          if (another) dirty();
+          if (cycle.pending) dirty();
         }
       }
     }
@@ -1088,6 +1092,7 @@ export function buildMobileUiJs(): string {
         }
         const loaded = await loadSnapshot(currentProject.id);
         if (!loaded) { if (homeScreen === 'activity') void readActivity(); return; }
+        resumeTrashList(captured);
         reconnectAttempt = 0;
         await reconcileOperations();
         if (homeScreen === 'activity') void readActivity();
@@ -1187,18 +1192,24 @@ export function buildMobileUiJs(): string {
       pageVisible = !document.hidden;
       if (!pageVisible || !active()) return;
       clearTimer('reconnect');
-      await bootstrap();
+      // An in-flight bootstrap may already have scheduled discovery before the page hid,
+      // then paused to check an operation receipt. Restore its watchdog without a second flight.
+      if (bootstrapInFlight) scheduleSnapshot();
+      else await bootstrap();
       void pollConversation(pushEnabled);
     }
     document.addEventListener('visibilitychange', () => {
       pageVisible = !document.hidden;
-      if (!pageVisible) { clearHintCycle(); clearHintThread(); clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); }
-      else void restoreSafeReads();
+      if (!pageVisible) {
+        suspendTrashView();
+        clearHintCycle(); clearHintThread(); clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect');
+      } else void restoreSafeReads();
     });
     window.addEventListener('pagehide', () => {
       pageVisible = false; epoch++; abortOutstanding(); bootstrapInFlight = null; bootstrapNegotiating = false;
       resubscribePending = false; reconcileOnResume = false; conversationInFlight = null; conversationForcePending = false; conversationPoll++;
-      pushEnabled = false; activityRead++; activityPending = false; clearHintCycle(); clearHintThread(); closeStopConfirmation(); closeLiveSettings();
+      pushEnabled = false; activityRead++; activityPending = false; clearHintCycle(); clearHintThread(); closeStopConfirmation(); closeLiveSettings(); interruptLaunchRead();
+      suspendTrashView({ restoreList:true });
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect');
     });
     // pageshow fires when a bfcache entry is restored after pagehide. Reconnect only through

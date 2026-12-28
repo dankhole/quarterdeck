@@ -1,5 +1,5 @@
 import { ArrowBigUp, Command, CornerDownLeft } from "lucide-react";
-import type { Dispatch, ReactElement, SetStateAction } from "react";
+import { type Dispatch, type ReactElement, type SetStateAction, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
 import { BranchSelectDropdown, type BranchSelectOption } from "@/components/git/branch-select-dropdown";
@@ -70,7 +70,8 @@ export function TaskInlineEditCard({
 	const classic = useClassicStyle();
 	const promptId = `${idPrefix}-prompt-input`;
 	const branchSelectId = `${idPrefix}-branch-select`;
-	const actionDisabled = !prompt.trim();
+	const [imageReadsPending, setImageReadsPending] = useState(false);
+	const actionDisabled = !prompt.trim() || imageReadsPending;
 	const [measureRef, cardRect] = useMeasure<HTMLDivElement>();
 	const isCompactActions = cardRect.width > 0 && cardRect.width < COMPACT_ACTIONS_WIDTH_THRESHOLD_PX;
 	const cancelLabel = isCompactActions ? "Cancel" : "Cancel (esc)";
@@ -107,12 +108,14 @@ export function TaskInlineEditCard({
 		>
 			<div>
 				<TaskPromptComposer
+					key={promptId}
 					id={promptId}
 					floatingLabel={classic ? undefined : "Instructions"}
 					value={prompt}
 					onValueChange={onPromptChange}
 					images={images}
 					onImagesChange={onImagesChange}
+					onImageReadsPendingChange={setImageReadsPending}
 					onSubmit={actionDisabled ? undefined : onSave}
 					onShiftSubmit={actionDisabled ? undefined : onSaveAndStart}
 					onEscape={onCancel}

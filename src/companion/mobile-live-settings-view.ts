@@ -42,7 +42,7 @@ export function buildMobileLiveSettingsJs(): string {
     const liveThinkingField = byId('live-settings-thinking-field');
     const liveApply = byId('apply-live-settings');
     let liveTarget = null, liveValue = null, liveCatalog = null, liveGeneration = 0, livePending = false, liveUncertain = false;
-    let liveBusyIndicator = null, liveUnsupported = null;
+    let liveBusy = null, liveUnsupported = null, liveNotice = '';
     function liveIdentity(task) {
       return task && taskSession(task) && taskLaunch(task) ? {
         projectId:snapshotProjectId(currentSnapshot), projectToken:snapshotProjectToken(currentSnapshot),
@@ -66,7 +66,7 @@ export function buildMobileLiveSettingsJs(): string {
       liveApply.disabled = true;
     }
     function closeLiveSettings() {
-      ++liveGeneration; liveTarget = null; livePending = liveUncertain = false; liveBusyIndicator = null;
+      ++liveGeneration; liveTarget = null; livePending = liveUncertain = false; liveBusy = null; liveNotice = '';
       clearLiveChoices();
       if (liveDialog.open) liveDialog.close();
     }
@@ -81,10 +81,14 @@ export function buildMobileLiveSettingsJs(): string {
       liveOpen.hidden = !!knownOtherAgent || !!(target && sameLiveIdentity(target, liveUnsupported));
       liveOpen.disabled = !target || mutationInFlight;
       if (liveDialog.open && (!sameLiveIdentity(liveTarget, target) || knownOtherAgent)) closeLiveSettings();
-      else if (liveDialog.open && liveBusyIndicator !== null && !livePending && task?.indicator !== liveBusyIndicator &&
-          task?.state === 'review' && task.canInput === true) {
-        liveBusyIndicator = null;
-        void readLiveSettings();
+      else if (liveDialog.open && liveBusy && !livePending) {
+        // A ready snapshot can precede the busy reply in the serialized relay queue.
+        // Spend one read per ready transition, never one per render or snapshot.
+        if (task?.state !== 'review' || task.canInput !== true) liveBusy = 'waiting';
+        else if (liveBusy === 'waiting') {
+          liveBusy = 'retried';
+          void readLiveSettings();
+        }
       }
     }
     function liveOption(value, label) { const option = node('option', label); option.value = value; return option; }
@@ -119,7 +123,7 @@ export function buildMobileLiveSettingsJs(): string {
     }
     function showLiveRead(body) {
       clearLiveChoices();
-      liveBusyIndicator = null;
+      if (body.status !== 'busy' || liveUncertain) liveBusy = null;
       if (!['ready','busy','unsupported','unknown'].includes(body.status)) throw unexpectedResponse();
       if (body.status === 'unsupported') {
         liveUnsupported = liveTarget;
@@ -128,8 +132,9 @@ export function buildMobileLiveSettingsJs(): string {
         return;
       }
       if (body.status !== 'ready') {
-        liveBusyIndicator = body.status === 'busy' ? selectedLiveTask()?.indicator ?? 'unconfirmed' : null;
-        liveStatus.textContent = body.status === 'busy' ? 'Agent is busy. Waiting until ready…' : 'Could not confirm settings. Check on desktop.';
+        if (body.status === 'busy' && !liveUncertain) liveBusy ??= 'waiting';
+        liveStatus.textContent = liveBusy === 'waiting' ? 'Agent is busy. Waiting until ready…' :
+          liveBusy === 'retried' ? 'Agent is still busy. Reopen settings when ready.' : 'Could not confirm settings. Check on desktop.';
         return;
       }
       if (!validLiveCurrent(body.current) || !validLiveCatalog(body.catalog, body.current.agentId)) throw unexpectedResponse();
@@ -150,24 +155,32 @@ export function buildMobileLiveSettingsJs(): string {
       liveStatus.textContent = currentModel ? '' : 'Current model unavailable. Check on desktop.';
     }
     async function readLiveSettings() {
-      const target = liveTarget, generation = ++liveGeneration, captured = epoch;
+      const target = liveTarget;
       if (!target || !sameLiveIdentity(target, currentLiveTarget()) || livePending) return;
+      const generation = ++liveGeneration, captured = epoch;
       livePending = true;
       clearLiveChoices();
-      liveStatus.textContent = 'Reading settings…';
+      liveStatus.textContent = liveNotice || 'Reading settings…';
       try {
         const { body } = await request('/mobile', { kind:'liveSettings', ...target }, captured);
         if (generation !== liveGeneration || !liveDialog.open || !sameLiveIdentity(target, currentLiveTarget())) return;
         if (!record(body) || body.kind !== 'liveSettings' || !sameLiveIdentity(target, body)) throw unexpectedResponse();
-        liveUncertain = false;
         showLiveRead(body);
       } catch (error) {
         if (generation !== liveGeneration || !liveDialog.open || error?.stale) return;
+        liveBusy = null;
         clearLiveChoices();
         liveStatus.textContent = activityUnsupported(error) ? 'Live settings unavailable. Update Quarterdeck.' : 'Could not confirm settings. Check on desktop.';
         if (pairingEnded(error)) endPairing();
       } finally {
-        if (generation === liveGeneration) { livePending = false; updateLiveApply(); }
+        if (generation === liveGeneration) {
+          livePending = false;
+          // An automatic readiness read must not hide the outcome of the last Apply.
+          if (liveNotice && liveStatus.textContent !== liveNotice)
+            liveStatus.textContent = liveNotice + (liveStatus.textContent ? ' ' + liveStatus.textContent : '');
+          updateLiveApply();
+          if (liveBusy) syncLiveSettings();
+        }
       }
     }
     async function changeLiveSettings() {
@@ -175,7 +188,7 @@ export function buildMobileLiveSettingsJs(): string {
       if (!target || !choice || !expected || livePending || mutationInFlight || !projectCommandsAvailable() ||
           liveApply.disabled || !sameLiveIdentity(target, currentLiveTarget())) return;
       const generation = ++liveGeneration, captured = epoch, operationId = id();
-      let notice = '';
+      liveNotice = '';
       livePending = true;
       clearLiveChoices();
       liveStatus.textContent = 'Applying…';
@@ -187,34 +200,26 @@ export function buildMobileLiveSettingsJs(): string {
         // A completed receipt is issued only after the adapter confirms exact readback.
         // Even then, read again before presenting an effective value on the phone.
         liveUncertain = status !== 'completed' && status !== 'failed' && status !== 'superseded';
-        notice = status === 'completed' ? '' : status === 'failed' || status === 'superseded' ? 'Change not applied.' :
+        liveNotice = status === 'completed' ? '' : status === 'failed' || status === 'superseded' ? 'Change not applied.' :
           'Outcome uncertain. Check on desktop before another change.';
-        liveStatus.textContent = notice || 'Reading settings…';
+        liveStatus.textContent = liveNotice || 'Reading settings…';
       } catch (error) {
         if (generation !== liveGeneration || !liveDialog.open || error?.stale) return;
         liveUncertain = !error?.notSent;
-        notice = error?.notSent ? 'Change was not sent.' : 'Outcome uncertain. Check on desktop before another change.';
-        liveStatus.textContent = notice;
+        liveNotice = error?.notSent ? 'Change was not sent.' : 'Outcome uncertain. Check on desktop before another change.';
+        liveStatus.textContent = liveNotice;
         if (pairingEnded(error)) { endPairing(); return; }
       } finally {
         if (generation === liveGeneration) {
           livePending = false;
-          if (liveDialog.open && sameLiveIdentity(target, currentLiveTarget())) {
-            const uncertain = liveUncertain;
-            await readLiveSettings();
-            if (generation + 1 === liveGeneration && notice && liveDialog.open) {
-              liveUncertain = uncertain;
-              liveStatus.textContent = notice + (liveStatus.textContent ? ' ' + liveStatus.textContent : '');
-              updateLiveApply();
-            }
-          }
+          if (liveDialog.open && sameLiveIdentity(target, currentLiveTarget())) await readLiveSettings();
         }
       }
     }
     liveOpen.onclick = () => {
       const target = currentLiveTarget();
       if (!target || liveOpen.disabled) return;
-      liveTarget = target; liveUncertain = false; liveBusyIndicator = null;
+      liveTarget = target; liveUncertain = false; liveBusy = null; liveNotice = '';
       clearLiveChoices(); liveStatus.textContent = 'Reading settings…';
       taskActions.close(); liveDialog.showModal();
       void readLiveSettings();

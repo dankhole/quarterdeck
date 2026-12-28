@@ -347,6 +347,10 @@ function DiagnosticsContent({
 							className={`${filterClass} min-w-0 max-w-44`}
 						>
 							<option value="">All events</option>
+							{/* A clear or eviction can remove the last matching entry without changing the filter. */}
+							{diagnostics.nameFilter && !diagnostics.availableNames.includes(diagnostics.nameFilter) && (
+								<option value={diagnostics.nameFilter}>{diagnostics.nameFilter}</option>
+							)}
 							{diagnostics.availableNames.map((name) => (
 								<option key={name} value={name}>
 									{name}

@@ -1,12 +1,13 @@
 import {
 	type WorkItemDetailResponse,
 	type WorkListItemsResponse,
+	type WorkSuggestion,
 	type workAddNoiseRuleRequestSchema,
 	type workListItemsRequestSchema,
 	workProfileResponseSchema,
 } from "@runtime-contract";
 import { TRPCClientError } from "@trpc/client";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { getRuntimeBrowserClientId } from "@/runtime/runtime-client-id";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
@@ -119,19 +120,42 @@ export function useWorkActionHistory(profileId: string, visible: boolean) {
 	return query;
 }
 
-export function useWorkDailySummary(profileId: string, visible: boolean) {
-	const queryFn = useCallback(async () => {
-		const result = await getWorkApi().listSuggestions.query({
-			profileId,
-			itemId: null,
-			feature: "daily_summary",
-			limit: 1,
-		});
-		return result.suggestions[0] ?? null;
-	}, [profileId]);
-	const result = useTrpcQuery({ enabled: visible, queryFn, retainDataOnError: true });
-	useInterval(result.refetch, visible ? CONTENT_POLL_MS : null);
-	return result;
+export function useWorkDailySummary(profileId: string, enabled: boolean, inbox: WorkListItemsResponse | null) {
+	const queryFn = useCallback(
+		() => getWorkApi().listSuggestions.query({ profileId, itemId: null, feature: "daily_summary", limit: 1 }),
+		[profileId],
+	);
+	const query = useTrpcQuery({ enabled, queryFn, retainDataOnError: true });
+	useInterval(query.refetch, enabled ? CONTENT_POLL_MS : null);
+
+	// A prepare request can settle after navigation or document hide. Never
+	// repopulate the disabled query with a refetch captured before that change.
+	const activeRefetch = useRef<typeof query.refetch | null>(null);
+	useLayoutEffect(() => {
+		if (!enabled) return;
+		activeRefetch.current = query.refetch;
+		return () => {
+			activeRefetch.current = null;
+		};
+	}, [enabled, query.refetch]);
+
+	// The profile's inbox and summary reads disable each other. Only a successful
+	// response (including an empty one) replaces the last summary between reads.
+	const [summary, setSummary] = useState<WorkSuggestion>();
+	useEffect(() => {
+		if (enabled && query.data) {
+			const latest = query.data.suggestions[0];
+			setSummary((current) => (latest && current && current.createdAt > latest.createdAt ? current : latest));
+		} else if (inbox) {
+			setSummary(inbox.dailySummary);
+		}
+	}, [enabled, query.data, inbox]);
+	const onRequested = (requested: WorkSuggestion) => {
+		// A poll can already have the completed version of this same request.
+		setSummary((current) => (current && current.createdAt >= requested.createdAt ? current : requested));
+		void activeRefetch.current?.();
+	};
+	return { query, summary: summary?.profileId === profileId ? summary : undefined, onRequested };
 }
 
 export function addWorkNoiseRule(input: z.input<typeof workAddNoiseRuleRequestSchema>) {

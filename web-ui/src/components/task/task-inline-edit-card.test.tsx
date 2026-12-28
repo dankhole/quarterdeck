@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskInlineEditCard } from "@/components/task/task-inline-edit-card";
+import { startImageRead } from "@/components/task/task-prompt-composer.test-helpers";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 
@@ -23,6 +24,8 @@ describe("TaskInlineEditCard", () => {
 	afterEach(() => {
 		act(() => root.unmount());
 		container.remove();
+		vi.restoreAllMocks();
+		vi.useRealTimers();
 		actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 	});
 
@@ -57,6 +60,98 @@ describe("TaskInlineEditCard", () => {
 			document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })),
 		);
 		expect(onCancel).toHaveBeenCalledTimes(2);
+	});
+
+	it("dismisses a loading file picker before Escape cancels the inline draft", async () => {
+		vi.useFakeTimers();
+		const onCancel = vi.fn();
+		await act(async () =>
+			root.render(
+				<TaskInlineEditCard
+					prompt="@file"
+					onPromptChange={vi.fn()}
+					projectId="p"
+					onSave={vi.fn()}
+					onCancel={onCancel}
+				/>,
+			),
+		);
+		const prompt = container.querySelector("textarea")!;
+		await act(async () => {
+			prompt.setSelectionRange(5, 5);
+			prompt.click();
+		});
+		expect(document.body.textContent).toContain("Loading files...");
+		const pressEscape = () =>
+			act(async () => {
+				prompt.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
+				);
+			});
+		await pressEscape();
+		expect(onCancel).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
+		await pressEscape();
+		expect(onCancel).toHaveBeenCalledOnce();
+	});
+
+	it("blocks both inline save actions and shortcuts until the paste is attached", async () => {
+		const onSave = vi.fn();
+		const onSaveAndStart = vi.fn();
+		const onImagesChange = vi.fn();
+		await act(async () =>
+			root.render(
+				<TaskInlineEditCard
+					prompt="Draft"
+					onPromptChange={vi.fn()}
+					projectId="p"
+					{...{ onSave, onSaveAndStart, onImagesChange }}
+				/>,
+			),
+		);
+		const finish = startImageRead(container, "paste", "pending.png");
+		const buttons = [...container.querySelectorAll("button")];
+		expect(buttons.map((button) => button.disabled)).toEqual([true, true]);
+		const prompt = container.querySelector("textarea")!;
+		const pressEnter = (shiftKey: boolean) =>
+			prompt.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey, bubbles: true, cancelable: true }),
+			);
+		await act(async () => {
+			for (const button of buttons) button.click();
+			pressEnter(false);
+			pressEnter(true);
+		});
+		expect(onSave).not.toHaveBeenCalled();
+		expect(onSaveAndStart).not.toHaveBeenCalled();
+		await act(async () => finish());
+		expect(onImagesChange).toHaveBeenCalledOnce();
+		expect(buttons.map((button) => button.disabled)).toEqual([false, false]);
+		await act(async () => pressEnter(true));
+		expect(onSaveAndStart).toHaveBeenCalledOnce();
+	});
+
+	it("ignores a pending drop when the inline editor switches tasks", async () => {
+		const onImagesChange = vi.fn();
+		const render = (id: string) =>
+			act(async () =>
+				root.render(
+					<TaskInlineEditCard
+						idPrefix={`inline-edit-task-${id}`}
+						projectId="project-1"
+						prompt="Same prompt"
+						onPromptChange={vi.fn()}
+						onImagesChange={onImagesChange}
+						onSave={vi.fn()}
+					/>,
+				),
+			);
+		await render("a");
+		const finish = startImageRead(container, "drop", "a.png");
+		await render("b");
+		expect(container.querySelector("button")?.disabled).toBe(false);
+		await act(async () => finish());
+		expect(onImagesChange).not.toHaveBeenCalled();
 	});
 
 	it("labels both inline fields and retains the Classic ghost picker and bordered editor", async () => {

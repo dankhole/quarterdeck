@@ -20,7 +20,7 @@ import {
 } from "@/resize/use-git-history-layout";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
-import type { RuntimeGitCommit, RuntimeWorkdirFileChange } from "@/runtime/types";
+import type { RuntimeGitCommit } from "@/runtime/types";
 import { useFileDiffContent } from "@/runtime/use-file-diff-content";
 import { useWindowEvent } from "@/utils/react-use";
 import { toErrorMessage } from "@/utils/to-error-message";
@@ -262,35 +262,22 @@ export function GitHistoryView({
 	);
 
 	// Lazy file content loading for working-copy view in git history
-	const wcSelectedFile = useMemo((): RuntimeWorkdirFileChange | null => {
-		if (gitHistory.viewMode !== "working-copy" || !gitHistory.selectedDiffPath || !gitHistory.diffSource) {
-			return null;
-		}
-		if (gitHistory.diffSource.type !== "working-copy") return null;
-		return gitHistory.diffSource.files.find((f) => f.path === gitHistory.selectedDiffPath) ?? null;
-	}, [gitHistory.viewMode, gitHistory.selectedDiffPath, gitHistory.diffSource]);
-
-	// changesGeneratedAt omitted: the git history working-copy view is a one-shot load (no polling),
-	// so cached diff content doesn't go stale between polls like in git-view.tsx.
+	const workingCopy =
+		gitHistory.viewMode === "working-copy" && gitHistory.diffSource?.type === "working-copy"
+			? gitHistory.diffSource
+			: null;
+	const wcSelectedFile = useMemo(
+		() => workingCopy?.files.find((file) => file.path === gitHistory.selectedDiffPath) ?? null,
+		[workingCopy, gitHistory.selectedDiffPath],
+	);
 	const wcFileDiff = useFileDiffContent({
 		projectId,
 		taskId: taskScope?.taskId ?? null,
 		baseRef: taskScope?.baseRef ?? null,
 		mode: "working_copy",
 		selectedFile: wcSelectedFile,
+		changesGeneratedAt: workingCopy?.generatedAt,
 	});
-
-	const enrichedDiffSource = useMemo(() => {
-		if (gitHistory.diffSource?.type !== "working-copy" || !gitHistory.selectedDiffPath) {
-			return gitHistory.diffSource;
-		}
-		if (wcFileDiff.oldText == null && wcFileDiff.newText == null) return gitHistory.diffSource;
-		const enrichedFiles = gitHistory.diffSource.files.map((f) => {
-			if (f.path !== gitHistory.selectedDiffPath) return f;
-			return { ...f, oldText: wcFileDiff.oldText, newText: wcFileDiff.newText };
-		});
-		return { type: "working-copy" as const, files: enrichedFiles };
-	}, [gitHistory.diffSource, gitHistory.selectedDiffPath, wcFileDiff.oldText, wcFileDiff.newText]);
 
 	if (!projectId) {
 		return (
@@ -368,7 +355,8 @@ export function GitHistoryView({
 								head: gitHistory.viewMode === "commit" ? (gitHistory.selectedCommitHash ?? "") : "WORKTREE",
 							},
 						}}
-						diffSource={enrichedDiffSource}
+						diffSource={gitHistory.diffSource}
+						workingCopyDiff={wcSelectedFile ? wcFileDiff : undefined}
 						isLoading={gitHistory.isDiffLoading}
 						errorMessage={gitHistory.diffErrorMessage}
 						selectedPath={gitHistory.selectedDiffPath}

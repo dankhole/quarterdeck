@@ -808,6 +808,37 @@ describe("mobile Activity home", () => {
 		expect(page.nodes["task-detail-title"].textContent).toBe(saved.title);
 	});
 
+	it("coalesces dirty hints after the leading snapshot settles into one more snapshot and Activity read", async () => {
+		let task = saved;
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([task]);
+			return reply({ ok: true });
+		});
+		const activityRequest = vi.fn(async () => activity([row(project, task)]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		const timers = (delay: number) => page.timers.filter((timer) => !timer.canceled && timer.delay === delay);
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(activityRequest).toHaveBeenCalledTimes(2));
+		expect(timers(2500)).toHaveLength(1);
+		task = { ...saved, title: "Changed during the trailing delay" };
+		for (let i = 0; i < 10; i++) page.transport.dirty();
+		expect(timers(80)).toHaveLength(0);
+		await page.runTimer(2500);
+		expect(timers(80)).toHaveLength(1);
+		page.transport.dirty(); // Covered by the queued read, not a third cycle.
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["activity-list"].textContent).toContain(task.title));
+		expect(page.nodes["conversation-list"].textContent).toContain(task.title);
+		await page.runTimer(2500);
+		expect(timers(80)).toHaveLength(0);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "snapshot")).toHaveLength(3);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "projects")).toHaveLength(1);
+		expect(activityRequest).toHaveBeenCalledTimes(3);
+	});
+
 	it("coalesces repeated Activity refreshes to one trailing read", async () => {
 		const pending = deferred<ReturnType<typeof reply>>();
 		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
@@ -1136,6 +1167,34 @@ describe("mobile companion phone UI", () => {
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
 		expect(page.nodes["conversation-list"].textContent).toContain("Saved task");
+	});
+
+	it("accepts new hints after same-socket recovery interrupts the trailing delay", async () => {
+		const projects = reply({ kind: "projects", projects: [project] });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(projects)
+			.mockResolvedValueOnce(snapshot([]))
+			.mockResolvedValueOnce(snapshot([]))
+			.mockResolvedValueOnce(reply({ kind: "error" }, 503))
+			.mockResolvedValueOnce(projects)
+			.mockResolvedValueOnce(snapshot([]))
+			.mockResolvedValueOnce(snapshot([saved]));
+		const page = relayPage(request);
+		await ready(page);
+		page.transport.dirty();
+		await page.runTimer(80);
+		const trailing = () => page.timers.find((timer) => timer.delay === 2500 && !timer.canceled);
+		await vi.waitFor(() => expect(trailing()).toBeDefined());
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("reconnecting"));
+		expect(trailing()).toBeUndefined();
+		await page.runTimer(1000);
+		await ready(page);
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain(saved.title));
 	});
 
 	it("follows desktop changes on dirty reads and resume, falling back for unknown presets", async () => {
@@ -1614,6 +1673,170 @@ describe("mobile companion phone UI", () => {
 			workspace: { baseRef: "main", useWorktree: true },
 		});
 	});
+
+	it.each(["queued", "loaded", "pinned"])("handles a new default agent with a %s New task catalog", async (state) => {
+		const next = deferred<ReturnType<typeof reply>>();
+		let snapshots = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string; agentId?: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot")
+				return ++snapshots === 1 ? snapshot([], 1, { launchAgentId: "pi" }) : next.promise;
+			if (payload.kind === "models") {
+				const { agentId } = payload;
+				const models = [{ id: "shared-id", label: `${agentId} model`, levels: ["high"] }];
+				return reply({ kind: "models", ...project, agentId, models, levels: ["high"] });
+			}
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		const toggle = page.nodes["toggle-model-settings"];
+		const agent = page.nodes["mobile-launch-agent"];
+		const model = page.nodes["mobile-launch-model"];
+		const thinking = page.nodes["mobile-launch-thinking"];
+		const reads = () => request.mock.calls.filter(([, p]) => p.kind === "models").map(([, p]) => p.agentId);
+		if (state !== "queued") {
+			toggle.onclick?.();
+			await vi.waitFor(() => expect(model.textContent).toContain("pi model"));
+			if (state === "pinned") {
+				model.value = JSON.stringify(["shared-id", ""]);
+				model.onchange?.();
+				thinking.value = "high";
+			}
+		}
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(snapshots).toBe(2));
+		if (state === "queued") {
+			// The relay serializes exchanges: start the snapshot before expanding settings.
+			toggle.onclick?.();
+			expect(model.attributes["aria-busy"]).toBe("true");
+			expect(reads()).toEqual([]);
+		}
+		next.resolve(snapshot([], 2, { launchAgentId: "codex" }));
+		await vi.waitFor(() => expect(agent.children[0].textContent).toBe("Codex"));
+		const pinned = state === "pinned";
+		await vi.waitFor(() => expect(model.textContent).toContain(pinned ? "pi model" : "codex model"));
+		expect(agent.value).toBe(pinned ? "pi" : "");
+		expect(model.value).toBe(pinned ? JSON.stringify(["shared-id", ""]) : "");
+		expect(thinking.value).toBe(pinned ? "high" : "");
+		expect(model.attributes["aria-busy"]).toBe("false");
+		expect(model.disabled).toBe(false);
+		expect(reads()).toEqual(pinned ? ["pi"] : ["pi", "codex"]);
+	});
+
+	it.each(["recovery", "disconnect", "missing default"])("reconciles a loaded launch catalog on %s", async (event) => {
+		let snapshots = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string; agentId?: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") {
+				if (++snapshots === 1) return snapshot([], 1, { launchAgentId: "pi" });
+				if (event === "recovery" && snapshots === 2) return reply({ kind: "unexpected" });
+				return snapshot([], 2, event === "missing default" ? {} : { launchAgentId: "codex" });
+			}
+			if (payload.kind === "models") {
+				const { agentId } = payload;
+				const models = [{ id: "a", label: `${agentId} model`, levels: ["high"] }];
+				return reply({ kind: "models", ...project, agentId, models, levels: ["high"] });
+			}
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		page.nodes["toggle-model-settings"].onclick?.();
+		const agent = page.nodes["mobile-launch-agent"];
+		const model = page.nodes["mobile-launch-model"];
+		await vi.waitFor(() => expect(model.textContent).toContain("pi model"));
+		if (event !== "recovery") {
+			model.value = JSON.stringify(["a", ""]);
+			model.onchange?.();
+		}
+		if (event === "disconnect") {
+			page.transport.disconnect();
+			await page.runTimer(1000);
+			await vi.waitFor(() => expect(snapshots).toBe(2));
+			await ready(page);
+			expect(agent.disabled).toBe(true);
+			expect(model.disabled).toBe(true);
+			expect(model.value).toBe(JSON.stringify(["a", ""]));
+			expect(model.textContent).not.toContain("pi model");
+			return;
+		}
+		page.transport.dirty();
+		await page.runTimer(80);
+		if (event === "recovery") {
+			await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("reconnecting"));
+			await page.runTimer(1000);
+			await vi.waitFor(() => expect(model.textContent).toContain("codex model"));
+			expect(request.mock.calls.filter(([, p]) => p.kind === "models")).toHaveLength(2);
+			return;
+		}
+		await vi.waitFor(() => expect(agent.value).toBe("pi"));
+		expect(page.nodes["mobile-launch-model-settings"].hidden).toBe(false);
+		expect(agent.textContent).toContain("unavailable");
+		agent.value = "";
+		agent.onchange?.();
+		expect(model.value).toBe("");
+		expect(page.nodes["mobile-launch-model-settings"].hidden).toBe(true);
+	});
+
+	it.each(["disconnect", "pagehide"])(
+		"retires a pending model refresh on %s without authorizing the draft",
+		async (event) => {
+			const pending = deferred<ReturnType<typeof reply>>();
+			const projects = reply({ kind: "projects", projects: [project] });
+			const state = snapshot([], 1, { launchAgentId: "pi", workspace: { baseRef: "main" } });
+			const models = [{ id: "saved-model", label: "Saved", levels: ["high"] }];
+			const catalog = reply({ kind: "models", ...project, agentId: "pi", models, levels: ["high"] });
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reply({ ok: true }))
+				.mockResolvedValueOnce(projects)
+				.mockResolvedValueOnce(state)
+				.mockResolvedValueOnce(catalog)
+				.mockReturnValueOnce(pending.promise)
+				.mockResolvedValueOnce(projects)
+				.mockResolvedValueOnce(state)
+				.mockResolvedValueOnce(catalog);
+			const page = relayPage(request, { title: "Draft", prompt: "Do work" });
+			await ready(page);
+			page.nodes["new-task"].onclick?.();
+			const toggle = page.nodes["toggle-model-settings"];
+			const model = page.nodes["mobile-launch-model"];
+			toggle.onclick?.();
+			await vi.waitFor(() => expect(model.children).toHaveLength(2));
+			model.value = JSON.stringify(["saved-model", ""]);
+			model.onchange?.();
+			page.nodes["mobile-launch-thinking"].value = "high";
+			page.nodes["new-task-workspace"].value = "worktree";
+			toggle.onclick?.();
+			toggle.onclick?.();
+			await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
+			if (event === "pagehide") {
+				page.emit("pagehide");
+				page.emit("pageshow");
+			} else {
+				page.transport.disconnect();
+				await page.runTimer(1000);
+			}
+			expect(model.attributes["aria-busy"]).toBe("false");
+			pending.resolve(catalog);
+			await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(7));
+			await ready(page);
+			expect(model.textContent).not.toContain("Saved");
+			await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+			expect(page.nodes["create-status"].textContent).toContain("Close and reopen");
+			expect(request).toHaveBeenCalledTimes(7);
+			page.nodes["cancel-new-task"].onclick?.();
+			page.nodes["new-task"].onclick?.();
+			await vi.waitFor(() => expect(model.textContent).toContain("Saved"));
+			expect(model.value).toBe(JSON.stringify(["saved-model", ""]));
+			expect(page.nodes["mobile-launch-thinking"].value).toBe("high");
+			expect(page.nodes["new-task-workspace"].value).toBe("worktree");
+		},
+	);
 
 	it("sends selected launch preferences on create and retains them until confirmation, then shows the saved summary", async () => {
 		const pending = deferred<ReturnType<typeof reply>>();
@@ -2545,6 +2768,135 @@ describe("mobile companion phone UI", () => {
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(1);
 	});
 
+	it.each(["open", "closed"])("resumes after pagehide with the Trash dialog %s", async (state) => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const resumed = deferred<ReturnType<typeof reply>>();
+		const list = (title: string) =>
+			reply({ kind: "trashList", ...project, revision: 3, tasks: [{ taskId: "old", taskCreatedAt: 2, title }] });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 3, { trashEnabled: true }))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockReturnValueOnce(resumed.promise)
+			.mockResolvedValueOnce(list("Fresh Trash"));
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+		expect(page.nodes["trash-status"].textContent).toContain("Loading Trash");
+		page.emit("pagehide");
+		page.emit("pageshow");
+		pending.resolve(list("Stale Trash"));
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(6));
+		expect(page.nodes["trash-status"].textContent).not.toContain("Loading Trash");
+		expect(page.nodes["trash-list"].children).toHaveLength(0);
+		if (state === "closed") page.nodes["close-trash"].onclick?.();
+		resumed.resolve(snapshot([running], 3, { trashEnabled: true }));
+		await ready(page);
+		if (state === "open") {
+			await vi.waitFor(() => expect(page.nodes["trash-list"].textContent).toContain("Fresh Trash"));
+			expect(page.nodes["trash-status"].textContent).toBe("");
+			expect(request.mock.calls[6][1]).toEqual({
+				kind: "trashList",
+				projectId: project.projectId,
+				projectToken: project.projectToken,
+			});
+		}
+		expect(page.nodes["trash-dialog"].open).toBe(state === "open");
+		expect(request).toHaveBeenCalledTimes(state === "open" ? 7 : 6);
+	});
+
+	it("retries a suspended Trash list only once even if the read disconnects the relay", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		let lists = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([], 3, { trashEnabled: true });
+			if (payload.kind === "trashList") {
+				if (++lists === 2) return pending.promise;
+				return reply({ kind: "trashList", ...project, revision: 3, tasks: [saved] });
+			}
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		page.emit("pagehide");
+		page.emit("pageshow");
+		await vi.waitFor(() => expect(lists).toBe(2));
+		page.transport.disconnect();
+		pending.resolve(reply({ kind: "error" }, 503));
+		await page.runTimer(1000);
+		await ready(page);
+		expect(lists).toBe(2);
+		expect(page.nodes["trash-status"].textContent).toContain("Refresh Trash");
+		await page.nodes["refresh-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		expect(lists).toBe(3);
+	});
+
+	it.each(["trash", "restore"])("dismisses %s confirmation on visibility loss before catch-up", async (kind) => {
+		const next = deferred<ReturnType<typeof reply>>();
+		const state = snapshot([running], 3, { trashEnabled: true });
+		let snapshots = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return ++snapshots === 1 ? state : next.promise;
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "trashList") return reply({ kind: "trashList", ...project, revision: 3, tasks: [saved] });
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		if (kind === "trash") {
+			open(page);
+			page.nodes["task-input-text"].value = "Draft";
+			page.nodes["task-input-text"].oninput?.();
+			page.nodes["trash-task"].onclick?.();
+		} else {
+			page.nodes["open-trash"].onclick?.();
+			await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+			page.nodes["trash-list"].querySelector("button")?.onclick?.();
+		}
+		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
+		page.document.hidden = true;
+		page.emit("visibilitychange");
+		page.document.hidden = false;
+		page.emit("visibilitychange");
+		await vi.waitFor(() => expect(snapshots).toBe(2));
+		expect(page.nodes["trash-dialog"].open).toBe(false);
+		page.nodes["confirm-trash-action"].onclick?.();
+		next.resolve(state);
+		await ready(page);
+		expect(request.mock.calls.some(([, payload]) => payload.kind === kind)).toBe(false);
+		if (kind === "trash") expect(page.nodes["task-input-text"].value).toBe("Draft");
+	});
+
+	it("drops a Restore confirmation on pagehide even if the resumed project revision is unchanged", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([], 3, { trashEnabled: true });
+			if (payload.kind === "trashList") return reply({ kind: "trashList", ...project, revision: 3, tasks: [saved] });
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		page.nodes["trash-list"].querySelector("button")?.onclick?.();
+		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
+		page.emit("pagehide");
+		page.emit("pageshow");
+		await ready(page);
+		expect(page.nodes["trash-dialog"].open).toBe(false);
+		expect(page.nodes["trash-list"].children).toHaveLength(0);
+		expect(request.mock.calls.slice(4).map(([, payload]) => payload.kind)).toEqual(["projects", "snapshot"]);
+	});
+
 	it.each(["stale", "error"])("can refresh Trash after a %s list response", async (failure) => {
 		const entry = { taskId: "old-task", taskCreatedAt: 20, title: "Old task" };
 		const list = (revision: number) => reply({ kind: "trashList", ...project, revision, tasks: [entry] });
@@ -2642,6 +2994,13 @@ describe("mobile companion phone UI", () => {
 		});
 		await vi.waitFor(() => expect(page.nodes["relay-operation-status"].textContent).toContain("Check status"));
 		expect(page.nodes["open-trash"].disabled).toBe(true);
+		request.mockResolvedValueOnce(
+			reply({ kind: "operation", ...project, operation: { operationId: payload.operationId, status: "completed" } }),
+		);
+		page.nodes["relay-operation-status"].querySelector("button")?.onclick?.();
+		await vi.waitFor(() => expect(page.nodes["relay-operation-status"].textContent).toBe(""));
+		expect(page.nodes["open-trash"].disabled).toBe(false);
+		expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ kind: "operation", operationId: payload.operationId });
 		expect(request.mock.calls.filter(([, candidate]) => candidate?.kind === "restore")).toHaveLength(1);
 	});
 
@@ -2709,6 +3068,38 @@ describe("mobile companion phone UI", () => {
 		expect(request.mock.calls[4][1]).toEqual({ kind: "projects", push: true });
 		expect(request.mock.calls[6][1]).toMatchObject({ kind: "conversation", refresh: true });
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+	});
+
+	it("rearms discovery when hidden and shown during bootstrap receipt reconciliation", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		let snapshots = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string; operationId: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot(++snapshots >= 3 ? [saved] : []);
+			if (payload.kind === "create") return receipt(payload, "unknown");
+			if (payload.kind === "operation") return pending.promise;
+			return reply({ ok: true });
+		});
+		const page = relayPage(request, { title: "Draft", prompt: "Do work" });
+		await ready(page);
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["create-task"] });
+		page.transport.resumed();
+		await vi.waitFor(() => expect(request.mock.calls.at(-1)?.[1].kind).toBe("operation"));
+		const operationId = request.mock.calls.at(-1)?.[1].operationId;
+		const watchdogs = () => page.timers.filter((timer) => !timer.canceled && timer.delay === 30000);
+		expect(watchdogs()).toHaveLength(1);
+		page.document.hidden = true;
+		page.emit("visibilitychange");
+		expect(watchdogs()).toHaveLength(0);
+		page.document.hidden = false;
+		page.emit("visibilitychange");
+		pending.resolve(reply({ kind: "operation", ...project, operation: { operationId, status: "completed" } }));
+		await vi.waitFor(() => expect(page.nodes["relay-operation-status"].textContent).toBe(""));
+		expect(watchdogs()).toHaveLength(1);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain(saved.title));
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "create")).toHaveLength(1);
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "start")).toBe(false);
 	});
 
 	it("ignores hints while hidden and re-subscribes with safe reads when shown", async () => {
@@ -2942,6 +3333,34 @@ describe("mobile live session settings", () => {
 		expect(mobileCss).toMatch(/#apply-live-settings\s*\{[^}]*width:100%/);
 	});
 
+	it("keeps a failed Apply notice through busy readback and an automatic ready retry", async () => {
+		let reads = 0;
+		const request = vi.fn(async (_path: string, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([{ ...running, state: "review", indicator: "review_ready" }]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return read(payload, ++reads === 2 ? { status: "busy" } : {});
+			if (payload.kind === "changeLiveSettings")
+				return reply({
+					kind: "mutation",
+					...project,
+					operation: { operationId: payload.operationId, status: "failed", outcomeCode: "failed" },
+				});
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await enter(page);
+		const model = page.nodes["live-settings-model"];
+		await vi.waitFor(() => expect(model.value).toBe(JSON.stringify(["model-a", "provider-a"])));
+		model.value = JSON.stringify(["model-b", "provider-b"]);
+		model.onchange?.();
+		page.nodes["apply-live-settings"].onclick?.();
+		await vi.waitFor(() => expect(reads).toBe(3));
+		expect(model.value).toBe(JSON.stringify(["model-a", "provider-a"]));
+		expect(page.nodes["live-settings-status"].textContent).toBe("Change not applied.");
+		expect(request.mock.calls.filter(([, p]) => p.kind === "changeLiveSettings")).toHaveLength(1);
+	});
+
 	it("submits full expected and choice once, then re-reads confirmed effective settings", async () => {
 		let effective = current;
 		const { page, request } = livePage(async (payload) => read(payload, { current: effective }));
@@ -3020,6 +3439,67 @@ describe("mobile live session settings", () => {
 		expect(page.nodes["open-live-settings"].hidden).toBe(true);
 		page.nodes["open-live-settings"].onclick?.();
 		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(0);
+	});
+
+	it.each(["ready", "busy"])(
+		"bounds the %s follow-up when a ready snapshot precedes a queued busy reply",
+		async (status) => {
+			const next = deferred<ReturnType<typeof reply>>();
+			const idle = { ...running, state: "review", indicator: "review_ready" };
+			let snapshots = 0;
+			let reads = 0;
+			const request = vi.fn(async (_path: string, payload: Record<string, unknown>) => {
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+				if (payload.kind === "snapshot") return ++snapshots === 1 ? snapshot([running]) : next.promise;
+				if (payload.kind === "conversation") return conversation([]);
+				if (payload.kind === "liveSettings") {
+					if (++reads === 1 || (reads === 2 && status === "busy"))
+						return read(payload, { status: "busy", current: undefined, catalog: undefined });
+					return read(payload);
+				}
+				return reply({ ok: true });
+			});
+			const page = relayPage(request);
+			await ready(page);
+			open(page);
+			page.transport.dirty();
+			await page.runTimer(80);
+			await vi.waitFor(() => expect(snapshots).toBe(2));
+			page.nodes["task-actions"].onclick?.();
+			page.nodes["open-live-settings"].onclick?.();
+			expect(reads).toBe(0);
+			next.resolve(snapshot([idle]));
+			await vi.waitFor(() => expect(reads).toBe(2));
+			if (status === "busy") {
+				expect(page.nodes["live-settings-status"].textContent).toContain("Reopen");
+				expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+			} else expect(page.nodes["live-settings-thinking"].value).toBe("low");
+			await page.runTimer(30000);
+			await vi.waitFor(() => expect(snapshots).toBe(3));
+			expect(reads).toBe(2);
+			expect(request.mock.calls.some(([, p]) => p.kind === "changeLiveSettings")).toBe(false);
+		},
+	);
+
+	it("re-reads busy settings when input becomes available without an indicator change", async () => {
+		const idle = { ...running, state: "review", indicator: "review_ready" };
+		let allowed = false;
+		const request = vi.fn(async (_path: string, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([{ ...idle, canInput: allowed }]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings")
+				return read(payload, allowed ? {} : { status: "busy", current: undefined, catalog: undefined });
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await enter(page);
+		await vi.waitFor(() => expect(page.nodes["live-settings-status"].textContent).toContain("Waiting until ready"));
+		allowed = true;
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["live-settings-thinking"].value).toBe("low"));
+		expect(request.mock.calls.filter(([, p]) => p.kind === "liveSettings")).toHaveLength(2);
 	});
 
 	it("automatically reads once when a busy selected task becomes ready", async () => {

@@ -4,10 +4,9 @@ import { join } from "node:path";
 import type { MessageBoxOptions } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopEnvironmentController, type DesktopEnvironmentStatus } from "../src/environment-controller.js";
-import {
-	readDesktopEnvironmentPreferences,
-	writeDesktopEnvironmentPreferences,
-} from "../src/environment-preferences.js";
+import * as preferences from "../src/environment-preferences.js";
+
+const { readDesktopEnvironmentPreferences, writeDesktopEnvironmentPreferences } = preferences;
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -415,13 +414,31 @@ describe("Settings environment intents", () => {
 		const adding = fixture.controller.request({ kind: "add-folders" });
 		await pickerStarted;
 		const disabling = fixture.controller.request({ kind: "set-login-shell-import", enabled: false });
+		const reopened = fixture.controller.getSnapshot();
 		choose([join(fixture.options.userDataPath, "chosen")]);
 		expect((await adding).outcome).toBe("saved");
 		expect((await disabling).outcome).toBe("saved");
-		expect((await fixture.controller.getSnapshot()).preferences).toEqual({
+		expect((await reopened).preferences).toEqual({
 			importLoginShellEnvironment: false,
 			extraExecutableDirectories: [join(fixture.options.userDataPath, "chosen")],
 		});
+	});
+
+	it("shares the pending save's read with reopened Settings but does not cache it after completion", async () => {
+		const fixture = await setup([]);
+		const reads = vi.spyOn(preferences, "readDesktopEnvironmentPreferences");
+		try {
+			const saving = fixture.controller.request({ kind: "reset-preferences" });
+			const reopened = fixture.controller.getSnapshot();
+			expect((await reopened).preferences?.importLoginShellEnvironment).toBe(false);
+			expect((await saving).outcome).toBe("saved");
+			expect(reads).toHaveBeenCalledOnce();
+			fixture.status.ownership = "attached";
+			expect((await fixture.controller.getSnapshot()).ownership).toBe("attached");
+			expect(reads).toHaveBeenCalledTimes(2);
+		} finally {
+			reads.mockRestore();
+		}
 	});
 
 	it.each(["admission", "ownership", "busy"])("rechecks %s after the native picker before saving", async (change) => {

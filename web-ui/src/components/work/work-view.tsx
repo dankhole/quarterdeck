@@ -22,7 +22,14 @@ import { cn } from "@/components/ui/cn";
 import { FloatingInput, FloatingSelect } from "@/components/ui/floating-field";
 import { useDocumentVisibility } from "@/hooks/notifications/use-document-visibility";
 import { useNarrowWorkLayout } from "@/hooks/work/use-narrow-work-layout";
-import { getWorkApi, useWorkItem, useWorkItems, useWorkProfile, useWorkVisibility } from "@/hooks/work/work-queries";
+import {
+	getWorkApi,
+	useWorkDailySummary,
+	useWorkItem,
+	useWorkItems,
+	useWorkProfile,
+	useWorkVisibility,
+} from "@/hooks/work/work-queries";
 import { getWorkSourceTabs } from "@/hooks/work/work-source-tabs";
 import type { WorkTaskTarget } from "@/hooks/work/work-task-handoff";
 import type { LinkedWorkTaskLabel } from "@/hooks/work/work-task-label";
@@ -266,6 +273,7 @@ function WorkInbox({
 		mode === "inbox",
 		visible,
 	);
+	const daily = useWorkDailySummary(profileId, mode === "daily" && visible, list.data);
 	const items = list.data?.items ?? [];
 	const selectedId = selected ?? (activeTab === "jira" ? null : (items[0]?.id ?? null));
 	const detailVisible = visible && mode === "inbox" && (!narrow || narrowDetail);
@@ -571,9 +579,8 @@ function WorkInbox({
 			) : mode === "daily" ? (
 				<WorkDailySummary
 					profileId={profileId}
-					visible={visible}
+					daily={daily}
 					disabled={paused || profile?.profile.ai.features.daily_summary.mode === "off"}
-					initial={list.data?.dailySummary}
 					onChanged={changed}
 				/>
 			) : (

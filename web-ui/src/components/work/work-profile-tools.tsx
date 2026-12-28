@@ -1,9 +1,9 @@
-import type { WorkCostSummary, WorkSuggestion } from "@runtime-contract";
+import type { WorkCostSummary } from "@runtime-contract";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { FloatingInput } from "@/components/ui/floating-field";
-import { getWorkApi, useWorkActionHistory, useWorkDailySummary } from "@/hooks/work/work-queries";
+import { getWorkApi, useWorkActionHistory, type useWorkDailySummary } from "@/hooks/work/work-queries";
 import { WorkActionSummary } from "./work-actions";
 import { SUGGESTION_LABEL, WorkSuggestionCard } from "./work-suggestions";
 
@@ -28,9 +28,11 @@ export function WorkActionHistory({
 						: `${quarantined} damaged action records were set aside; they were not sent again.`}
 				</p>
 			)}
-			{history.isError ? (
-				<p role="alert">
-					Could not load action history.{" "}
+			{history.isError && (
+				<p role="alert" className="text-readable-status-orange">
+					{history.data
+						? "Could not refresh action history. Showing the last loaded actions."
+						: "Could not load action history."}{" "}
 					<Button
 						size="sm"
 						onClick={() => {
@@ -40,8 +42,9 @@ export function WorkActionHistory({
 						Retry
 					</Button>
 				</p>
-			) : !history.data ? (
-				<p role="status">Loading actions…</p>
+			)}
+			{!history.data ? (
+				!history.isError && <p role="status">Loading actions…</p>
 			) : history.data.actions.length === 0 ? (
 				<p className="text-readable-gray">No actions recorded.</p>
 			) : (
@@ -62,55 +65,54 @@ export function WorkActionHistory({
 
 export function WorkDailySummary({
 	profileId,
-	visible,
+	daily: { query, summary, onRequested },
 	disabled,
-	initial,
 	onChanged,
 }: {
 	profileId: string;
-	visible: boolean;
+	daily: ReturnType<typeof useWorkDailySummary>;
 	disabled: boolean;
-	initial: WorkSuggestion | undefined;
 	onChanged: () => void;
 }) {
-	const dailyQuery = useWorkDailySummary(profileId, visible);
-	const [requested, setRequested] = useState<WorkSuggestion | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const latest = dailyQuery.data ?? initial;
-	const daily = !requested || (latest && latest.createdAt >= requested.createdAt) ? latest : requested;
 	return (
 		<section className="space-y-3 overflow-y-auto p-4 text-sm" aria-label="Daily summary">
 			<h2 className="text-lg font-ui">Daily summary</h2>
-			{daily ? (
-				<WorkSuggestionCard suggestion={daily} />
-			) : dailyQuery.isLoading ? (
+			{summary ? (
+				<WorkSuggestionCard suggestion={summary} />
+			) : query.isLoading ? (
 				<p role="status">Loading summary…</p>
 			) : (
-				<p className="text-readable-gray">No summary prepared yet.</p>
+				!query.isError &&
+				query.data?.suggestions.length === 0 && <p className="text-readable-gray">No summary prepared yet.</p>
 			)}
 			{error && (
 				<p role="alert" className="text-readable-status-orange">
 					{error}
 				</p>
 			)}
-			{dailyQuery.isError && !daily && (
+			{query.isError && (
 				<p role="alert" className="text-readable-status-orange">
-					Could not load daily summaries.
+					{summary
+						? "Could not refresh the daily summary. Showing the last loaded summary."
+						: "Could not load daily summaries."}{" "}
+					<Button size="sm" onClick={() => void query.refetch()}>
+						Retry
+					</Button>
 				</p>
 			)}
 			<Button
 				variant="primary"
 				size="sm"
-				disabled={disabled || pending || daily?.status === "queued" || daily?.status === "running"}
+				disabled={disabled || pending || summary?.status === "queued" || summary?.status === "running"}
 				onClick={() => {
 					setPending(true);
 					setError(null);
 					void getWorkApi()
 						.requestSuggestion.mutate({ profileId, itemId: null, feature: "daily_summary" })
 						.then((result) => {
-							setRequested(result);
-							void dailyQuery.refetch();
+							onRequested(result);
 							onChanged();
 						})
 						.catch((cause: unknown) =>

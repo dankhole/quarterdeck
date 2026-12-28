@@ -3,6 +3,7 @@ import {
 	type WorkItem,
 	type WorkNotificationTarget,
 	type WorkSourceHealth,
+	type WorkSuggestion,
 	workItemDetailResponseSchema,
 	workItemSummarySchema,
 	workProfileSettingsSchema,
@@ -30,6 +31,7 @@ const api = vi.hoisted(() => ({
 	updateAction: { mutate: vi.fn() },
 	proposeAction: { mutate: vi.fn() },
 	requestSuggestion: { mutate: vi.fn() },
+	listSuggestions: { query: vi.fn() },
 	buildTaskDraft: { mutate: vi.fn() },
 	feedback: { mutate: vi.fn() },
 	refresh: { mutate: vi.fn() },
@@ -120,6 +122,14 @@ const other = workItemDetailResponseSchema.parse({
 	suggestions: [],
 	actions: [],
 });
+
+const dailySummary: WorkSuggestion = {
+	...detail.suggestions[0]!,
+	id: "daily-1",
+	itemId: null,
+	feature: "daily_summary",
+	output: { feature: "daily_summary", markdown: "Review the release today" },
+};
 
 const zeroCost = { estimatedUsd: 0, totalRuns: 0, byFeature: {}, automaticStoppedReason: null };
 
@@ -1501,6 +1511,194 @@ describe("Work queues", () => {
 			expect(findButton("Work list")).toBeUndefined();
 		} finally {
 			measure.mockRestore();
+		}
+	});
+
+	it("keeps the inbox summary through a pending and failed read, but honors a successful empty response", async () => {
+		vi.useFakeTimers();
+		try {
+			let failRead!: (error: Error) => void;
+			api.listItems.query.mockResolvedValue({ ...workList(), dailySummary });
+			api.listSuggestions.query
+				.mockReturnValueOnce(
+					new Promise((_, reject) => {
+						failRead = reject;
+					}),
+				)
+				.mockResolvedValueOnce({ suggestions: [] })
+				.mockRejectedValue(new Error("offline"));
+			await renderWork();
+			await act(async () => findButton("Daily summary")?.click());
+			expect(api.listSuggestions.query).toHaveBeenCalledExactlyOnceWith({
+				profileId: "profile",
+				itemId: null,
+				feature: "daily_summary",
+				limit: 1,
+			});
+			expect(container.textContent).toContain("Review the release today");
+			await act(async () => failRead(new Error("offline")));
+			expect(container.textContent).toContain("Review the release today");
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not refresh");
+			await act(async () => findButton("Retry")?.click());
+			expect(container.textContent).toContain("No summary prepared yet.");
+			expect(container.textContent).not.toContain("Review the release today");
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(api.listSuggestions.query).toHaveBeenCalledTimes(3);
+			expect(api.listItems.query).toHaveBeenCalledOnce();
+			expect(container.textContent).not.toContain("Review the release today");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	function deferDailySummaryRequest() {
+		let finishRequest!: (result: WorkSuggestion) => void;
+		api.requestSuggestion.mutate.mockReturnValue(
+			new Promise<WorkSuggestion>((resolve) => {
+				finishRequest = resolve;
+			}),
+		);
+		return finishRequest;
+	}
+
+	it("keeps the completed inbox summary when a pending request settles after leaving Daily summary", async () => {
+		const finishRequest = deferDailySummaryRequest();
+		let finishInbox!: (result: ReturnType<typeof workList> & { dailySummary: WorkSuggestion }) => void;
+		const queued: WorkSuggestion = { ...dailySummary, status: "queued", output: null };
+		api.listItems.query.mockResolvedValueOnce(workList()).mockReturnValueOnce(
+			new Promise((resolve) => {
+				finishInbox = resolve;
+			}),
+		);
+		api.listSuggestions.query.mockResolvedValueOnce({ suggestions: [] }).mockResolvedValue({ suggestions: [queued] });
+		await renderWork();
+		await act(async () => findButton("Daily summary")?.click());
+		await act(async () => findButton("Prepare daily summary")?.click());
+		await act(async () => findButton("Back to queues")?.click());
+		await act(async () => finishRequest(queued));
+		await act(async () => finishInbox({ ...workList(), dailySummary }));
+		api.listSuggestions.query.mockRejectedValue(new Error("offline"));
+		await act(async () => findButton("Daily summary")?.click());
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not refresh");
+		expect(container.textContent).toContain("Review the release today");
+		expect(findButton("Prepare daily summary")?.disabled).toBe(false);
+		expect(api.listSuggestions.query).toHaveBeenCalledTimes(2);
+	});
+
+	it("waits until visible to refresh a request that finishes while hidden", async () => {
+		const visibility = vi.spyOn(document, "visibilityState", "get");
+		try {
+			const finishRequest = deferDailySummaryRequest();
+			api.listSuggestions.query
+				.mockResolvedValueOnce({ suggestions: [] })
+				.mockResolvedValue({ suggestions: [dailySummary] });
+			await renderWork();
+			await act(async () => findButton("Daily summary")?.click());
+			await act(async () => findButton("Prepare daily summary")?.click());
+			visibility.mockReturnValue("hidden");
+			await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+			await act(async () => finishRequest({ ...dailySummary, status: "queued", output: null }));
+			expect(api.listSuggestions.query).toHaveBeenCalledOnce();
+			expect(container.textContent).toContain("Queued");
+			visibility.mockReturnValue("visible");
+			await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+			expect(api.listSuggestions.query).toHaveBeenCalledTimes(2);
+			expect(container.textContent).toContain("Review the release today");
+			expect(findButton("Prepare daily summary")?.disabled).toBe(false);
+		} finally {
+			visibility.mockRestore();
+		}
+	});
+
+	it("keeps the latest daily summary while hidden and resumes only its polling on return", async () => {
+		vi.useFakeTimers();
+		const visibility = vi.spyOn(document, "visibilityState", "get");
+		const changeVisibility = async (state: DocumentVisibilityState) => {
+			visibility.mockReturnValue(state);
+			await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+		};
+		try {
+			api.listItems.query.mockResolvedValue({ ...workList(), dailySummary });
+			const queued = { ...dailySummary, id: "daily-2", createdAt: 20, status: "queued", output: null };
+			const completed = {
+				...queued,
+				status: "succeeded",
+				output: { feature: "daily_summary", markdown: "Release approved" },
+			};
+			api.requestSuggestion.mutate.mockResolvedValue(queued);
+			api.listSuggestions.query
+				.mockResolvedValueOnce({ suggestions: [dailySummary] })
+				.mockResolvedValueOnce({ suggestions: [dailySummary] })
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValueOnce({ suggestions: [completed] })
+				.mockRejectedValue(new Error("offline"));
+			await renderWork();
+			await act(async () => findButton("Daily summary")?.click());
+			await act(async () => findButton("Prepare daily summary")?.click());
+			expect(findButton("Prepare daily summary")?.disabled).toBe(true);
+			expect(container.textContent).toContain("Queued");
+			await changeVisibility("hidden");
+			await act(async () => vi.advanceTimersByTimeAsync(20_000));
+			expect(api.listSuggestions.query).toHaveBeenCalledTimes(2);
+			expect(container.textContent).toContain("Queued");
+			await changeVisibility("visible");
+			expect(api.listSuggestions.query).toHaveBeenCalledTimes(3);
+			expect(container.textContent).toContain("Queued");
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(findButton("Prepare daily summary")?.disabled).toBe(false);
+			expect(container.textContent).toContain("Release approved");
+			await changeVisibility("hidden");
+			await changeVisibility("visible");
+			expect(api.listSuggestions.query).toHaveBeenCalledTimes(5);
+			expect(container.textContent).toContain("Release approved");
+			expect(container.textContent).not.toContain("Review the release today");
+			expect(api.listItems.query).toHaveBeenCalledOnce();
+		} finally {
+			visibility.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not carry a loaded daily summary into a different profile", async () => {
+		const secondary = { id: "secondary", name: "Second profile", paused: false, needsYouCount: 0 };
+		api.listItems.query.mockResolvedValue(workList());
+		api.listSuggestions.query
+			.mockResolvedValueOnce({ suggestions: [dailySummary] })
+			.mockRejectedValue(new Error("offline"));
+		await renderWork();
+		await act(async () => findButton("Daily summary")?.click());
+		expect(container.textContent).toContain("Review the release today");
+		await renderWork(undefined, {
+			...state,
+			activeProfileId: secondary.id,
+			profiles: [...state.profiles, secondary],
+		});
+		await act(async () => findButton("Daily summary")?.click());
+		expect(api.listSuggestions.query).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: secondary.id }));
+		expect(container.textContent).not.toContain("Review the release today");
+		expect(container.textContent).not.toContain("No summary prepared yet.");
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not load");
+	});
+
+	it("keeps executing actions usable after a failed history poll and recovers on retry", async () => {
+		vi.useFakeTimers();
+		try {
+			api.actionHistory.query
+				.mockResolvedValueOnce({ actions: [{ ...action, status: "executing" }] })
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValue({ actions: [{ ...action, status: "succeeded" }] });
+			await renderWork();
+			await act(async () => findButton("Action history")?.click());
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(container.textContent).toContain("Sending…");
+			expect(findButton("Open work item")?.disabled).toBe(false);
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not refresh");
+			await act(async () => findButton("Retry")?.click());
+			expect(api.actionHistory.query).toHaveBeenCalledTimes(3);
+			expect(container.querySelector('[role="alert"]')).toBeNull();
+			expect(container.textContent).toContain("Completed");
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 

@@ -68,6 +68,16 @@ export class DesktopUpdateController {
 		return this.details !== null || this.snapshot.phase === "preparing" || this.snapshot.phase === "quitting";
 	}
 
+	subscribeToIdle(listener: () => void): () => void {
+		// Opening and dismissing details can leave the snapshot phase unchanged.
+		let busy = this.isBusy();
+		return this.subscribe(() => {
+			const wasBusy = busy;
+			busy = this.isBusy();
+			if (wasBusy && !busy) listener();
+		});
+	}
+
 	start(): void {
 		if (this.started || this.disposed) return;
 		this.started = true;

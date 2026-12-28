@@ -585,15 +585,29 @@ export function useTerminalPanels({
 		closeDetailTerminal();
 		updateView((previous) => emptyPanelView(contextRef.current.version, previous.revision + 1));
 	}, [closeDetailTerminal, closeHomeTerminal, updateView]);
+	const sendAgentCommand = useCallback(
+		async (taskId: string, sessionInstanceId?: string) => {
+			if (!agentCommand) return;
+			const fallback = "Could not send the agent command to the terminal.";
+			try {
+				const result = await sendTaskSessionInput(taskId, agentCommand, {
+					intent: "submit",
+					appendNewline: true,
+					...(sessionInstanceId ? { sessionInstanceId } : {}),
+				});
+				if (!result.ok) notifyError(result.message?.trim() || fallback);
+			} catch (error) {
+				notifyError(toErrorMessage(error).trim() || fallback);
+			}
+		},
+		[agentCommand, sendTaskSessionInput],
+	);
 	const handleSendAgentCommandToHomeTerminal = useCallback(() => {
-		if (agentCommand) {
-			void sendTaskSessionInput(HOME_TERMINAL_TASK_ID, agentCommand, { intent: "submit", appendNewline: true });
-		}
-	}, [agentCommand, sendTaskSessionInput]);
+		void sendAgentCommand(HOME_TERMINAL_TASK_ID);
+	}, [sendAgentCommand]);
 	const handleSendAgentCommandToDetailTerminal = useCallback(() => {
 		const context = contextRef.current;
 		if (
-			!agentCommand ||
 			!detailTarget ||
 			context.projectId !== detailTarget.projectId ||
 			context.taskId !== detailTarget.taskId ||
@@ -603,12 +617,8 @@ export function useTerminalPanels({
 		const summary = latestSessionsRef.current[detailTarget.taskId];
 		if (summary?.pid == null || !summary.sessionInstanceId || summary.taskCreatedAt !== detailTarget.taskCreatedAt)
 			return;
-		void sendTaskSessionInput(detailTarget.taskId, agentCommand, {
-			intent: "submit",
-			appendNewline: true,
-			sessionInstanceId: summary.sessionInstanceId,
-		});
-	}, [agentCommand, detailTarget, sendTaskSessionInput]);
+		void sendAgentCommand(detailTarget.taskId, summary.sessionInstanceId);
+	}, [detailTarget, sendAgentCommand]);
 
 	return {
 		homeTerminalTaskId: HOME_TERMINAL_TASK_ID,

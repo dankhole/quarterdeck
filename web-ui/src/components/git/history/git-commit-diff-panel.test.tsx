@@ -195,6 +195,10 @@ describe("GitCommitDiffPanel", () => {
 		expect(tree.hidden).toBe(true);
 		expect(container.querySelector(splitter)).toBeNull();
 		expect(diff?.querySelector('button[aria-current="true"]')?.textContent).toContain("src/replay.ts");
+		const inactiveHeader = diff!.querySelector('[title="docs/notes.md"]')!.closest("button")!;
+		act(() => inactiveHeader.click());
+		expect(inactiveHeader.getAttribute("aria-expanded")).toBe("false");
+		expect(selectPath).not.toHaveBeenCalled();
 
 		act(() => toggle.click());
 		expect(tree.hidden).toBe(false);
@@ -211,6 +215,79 @@ describe("GitCommitDiffPanel", () => {
 		);
 		act(() => documentFile?.click());
 		expect(selectPath).toHaveBeenCalledExactlyOnceWith("docs/notes.md");
+	});
+
+	it("only marks the requested file as loading and renders deletions and empty text as settled", async () => {
+		const diffSource: GitCommitDiffSource = {
+			type: "working-copy",
+			generatedAt: 1,
+			files: [
+				{ path: "gone.txt", status: "deleted", additions: 0, deletions: 1, oldText: null, newText: null },
+				{ path: "empty.txt", status: "modified", additions: 0, deletions: 1, oldText: null, newText: null },
+			],
+		};
+		async function render(selectedPath: string, oldText: string | null, newText: string | null, isLoading = false) {
+			await act(async () => {
+				root.render(
+					<GitCommitDiffPanel
+						reviewScope={{
+							repository: { projectId: "test", taskId: null },
+							revisions: { kind: "working-copy", base: "HEAD", head: "WORKTREE" },
+						}}
+						diffSource={diffSource}
+						workingCopyDiff={{ oldText, newText, isLoading, isError: false }}
+						isLoading={false}
+						selectedPath={selectedPath}
+						onSelectPath={() => {}}
+					/>,
+				);
+			});
+			return Array.from(container.querySelectorAll("[data-review-document]"), (entry) => entry.textContent);
+		}
+		const idle = "Select this file to load its diff.";
+		expect(await render("gone.txt", null, null, true)).toEqual(["Loading diff…", idle]);
+		expect(await render("gone.txt", "deleted line", null)).toEqual([expect.stringContaining("deleted line"), idle]);
+		expect(await render("empty.txt", "removed line", "")).toEqual([idle, expect.stringContaining("removed line")]);
+		expect(await render("empty.txt", "", "")).toEqual([idle, "No textual diff available."]);
+	});
+
+	it.each([
+		["modified", null, "after", false],
+		["modified", "before", null, false],
+		["renamed", null, "after", false],
+		["renamed", "before", null, false],
+		["renamed", "", "after", true],
+		["modified", "before", "", true],
+		["added", null, "after", true],
+		["untracked", null, "after", true],
+		["deleted", "before", null, true],
+		["added", "before", null, false],
+		["untracked", "before", null, false],
+		["deleted", null, "after", false],
+	] as const)("checks required %s sides (old: %s, new: %s)", async (status, oldText, newText, readable) => {
+		const path = "file.txt";
+		await act(async () => {
+			root.render(
+				<GitCommitDiffPanel
+					reviewScope={{
+						repository: { projectId: "test", taskId: null },
+						revisions: { kind: "working-copy", base: "HEAD", head: "WORKTREE" },
+					}}
+					diffSource={{
+						type: "working-copy",
+						generatedAt: 1,
+						files: [{ path, status, additions: 1, deletions: 1, oldText: null, newText: null }],
+					}}
+					workingCopyDiff={{ oldText, newText, isLoading: false, isError: false }}
+					isLoading={false}
+					selectedPath={path}
+					onSelectPath={() => {}}
+				/>,
+			);
+		});
+		const diff = container.querySelector("[data-review-document]")?.textContent;
+		if (readable) expect(diff).toContain(oldText || newText);
+		else expect(diff).toBe("No textual diff available.");
 	});
 
 	it("shows only the file header for binary paths", async () => {

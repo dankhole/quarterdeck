@@ -10,6 +10,7 @@ import type { TaskNavigationStore } from "./task-navigation-store";
 
 interface UseTaskNavigationInput extends TaskNavigationContext {
 	isCreateDraftOpen?: boolean;
+	onAccepted?: () => void;
 	loadTaskProject: (request: TaskNavigationAction, projectId: string) => void;
 	commitTaskDestination: (destination: ResolvedTaskDestination, request: TaskNavigationAction) => void;
 	focusTaskDestination: (destination: ResolvedTaskDestination) => void;
@@ -29,16 +30,15 @@ export function useTaskNavigation(
 		(request: TaskNavigationAction) => {
 			// Start and open enqueues immediately after closing its own dialog.
 			// A store update may render before React commits the draft closure.
-			if (request.source === "created-task") {
-				store.setPending(request, latest.current.currentProjectId);
-				return true;
+			if (request.source !== "created-task") {
+				const decision = resolveTaskNavigationTarget(request.target, latest.current, request.source);
+				if (decision.kind === "refuse") {
+					store.cancel();
+					showRefusal(decision.message);
+					return false;
+				}
 			}
-			const decision = resolveTaskNavigationTarget(request.target, latest.current, request.source);
-			if (decision.kind === "refuse") {
-				store.cancel();
-				showRefusal(decision.message);
-				return false;
-			}
+			latest.current.onAccepted?.();
 			store.setPending(request, latest.current.currentProjectId);
 			return true;
 		},

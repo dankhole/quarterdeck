@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { getDesktopFileEditorRecoveryCommitStatus } from "@/hooks/git/desktop-file-editor-recovery";
 import {
@@ -37,6 +37,7 @@ export interface UseDesktopAppInput {
 	/** Open task draft editors require their ordinary save or cancel flow. */
 	taskDraftCount: number;
 	openProjectByPath?: (path: string, canNavigate: () => boolean) => Promise<void>;
+	cancelPendingProjectOpen?: () => void;
 }
 
 function desktopFileProjectLaunchReady(): boolean {
@@ -53,6 +54,13 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 	const [frozen, setFrozen] = useState(false);
 	const latest = useRef(input);
 	latest.current = input;
+	const projectLaunch = useRef(0);
+	useLayoutEffect(() => {
+		if (!input.runtimeConnected || input.onboarding) {
+			projectLaunch.current++;
+			latest.current.cancelPendingProjectOpen?.();
+		}
+	}, [input.runtimeConnected, input.onboarding]);
 	useEffect(() => {
 		const environment = getRuntimeEnvironment();
 		const bridge = window.quarterdeckDesktop;
@@ -75,7 +83,10 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 		const offOpenProject = bridge?.onOpenProject?.((request) => {
 			const parsed = desktopProjectOpenRequestSchema.safeParse(request);
 			if (!parsed.success || parsed.data.runtimeGeneration !== environment.runtimeGeneration) return;
+			// Even a newer launch refused for dirty work supersedes a pending registration.
+			const launch = ++projectLaunch.current;
 			const canNavigate = (): boolean => {
+				if (launch !== projectLaunch.current) return false;
 				const current = latest.current;
 				if (!subscribed || freeze.active || !current.runtimeConnected || current.onboarding) return false;
 				const files = getFileEditorDrafts(null);
@@ -97,6 +108,7 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 				return true;
 			};
 			if (canNavigate()) void latest.current.openProjectByPath?.(parsed.data.projectPath, canNavigate);
+			else latest.current.cancelPendingProjectOpen?.();
 		});
 		const offNotification = bridge?.onNotificationTarget?.((target) => {
 			const current = latest.current;
@@ -119,7 +131,11 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 			const parsed = desktopQuitPreflightRequestSchema.safeParse(request);
 			if (response.decision === "ready" && parsed.success && !freeze.seal(parsed.data))
 				response.decision = "blocked";
-			if (freeze.active) current.onTransitionSealed?.();
+			if (freeze.active) {
+				projectLaunch.current++;
+				current.cancelPendingProjectOpen?.();
+				current.onTransitionSealed?.();
+			}
 			if (!recovery.ready)
 				showAppToast({
 					intent: "warning",

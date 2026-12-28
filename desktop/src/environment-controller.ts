@@ -47,13 +47,18 @@ const FAILURE_GUIDANCE: Record<DesktopEnvironmentFailureReason, string> = {
 /** Native-only setup. Renderer IPC never supplies executable folders or arbitrary commands. */
 export class DesktopEnvironmentController {
 	private active: Promise<void> | null = null;
-	private mutation: Promise<unknown> = Promise.resolve();
+	private mutation: Promise<DesktopEnvironmentSnapshot | null> = Promise.resolve(null);
 	constructor(private readonly options: DesktopEnvironmentControllerOptions) {}
 	private get supportsShellImport(): boolean {
 		return (this.options.platform ?? process.platform) === "darwin";
 	}
 
 	async getSnapshot(): Promise<DesktopEnvironmentSnapshot> {
+		// Settings can reopen before the previous intent finishes. Share its post-write snapshot.
+		return (await this.mutation) ?? this.readSnapshot();
+	}
+
+	private async readSnapshot(): Promise<DesktopEnvironmentSnapshot> {
 		let preferences: DesktopEnvironmentSnapshot["preferences"] = null;
 		try {
 			const saved = await readDesktopEnvironmentPreferences(this.options.userDataPath);
@@ -90,7 +95,7 @@ export class DesktopEnvironmentController {
 				outcome: DesktopEnvironmentResponse["outcome"],
 			): Promise<DesktopEnvironmentResponse> => ({
 				outcome,
-				snapshot: isAdmitted() ? await this.getSnapshot() : null,
+				snapshot: isAdmitted() ? await this.readSnapshot() : null,
 			});
 			const parsed = desktopEnvironmentIntentSchema.safeParse(intent);
 			if (!parsed.success || !allowed()) return respond("unavailable");
@@ -125,7 +130,13 @@ export class DesktopEnvironmentController {
 				return respond("failed");
 			}
 		});
-		this.mutation = pending.catch(() => undefined);
+		// Only concurrent readers share the result; later opens must read current preferences and status.
+		const settle = (response?: DesktopEnvironmentResponse) => {
+			if (this.mutation === queued) this.mutation = Promise.resolve(null);
+			return response?.snapshot ?? null;
+		};
+		const queued = pending.then(settle, () => settle());
+		this.mutation = queued;
 		return pending;
 	}
 

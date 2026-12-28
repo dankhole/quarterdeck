@@ -93,6 +93,7 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
     let trashTarget = null;
     let restoreOpener = null;
     let trashRead = 0;
+    let trashResumePending = false;
 
     function trashEnabled() { return currentSnapshot && currentSnapshot.trashEnabled === true; }
     function trashIdentity(task) {
@@ -132,6 +133,7 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
       renderTaskWorkspace(byId('trash-confirm-workspace'), task);
     }
     function resetTrashView() {
+      trashResumePending = false;
       trashRead++;
       trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
       trashList.replaceChildren(); trashStatus.textContent = ''; trashEmpty.textContent = '';
@@ -141,13 +143,28 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
       if (trashDialog.open) trashDialog.close();
       openTrash.hidden = true; trashTask.hidden = true;
     }
+    function suspendTrashView({ restoreList = false } = {}) {
+      if (!trashDialog.open) return;
+      // Hiding invalidates confirmations. Only pagehide interrupts the list's read scope.
+      if (trashTarget) { resetTrashView(); return; }
+      if (!restoreList) return;
+      syncTrashControls();
+      trashResumePending = true;
+      trashStatus.textContent = 'Refresh Trash before restoring.';
+    }
+    function resumeTrashList(captured) {
+      if (!trashResumePending || !sameScope(captured) || !pageVisible) return;
+      // Consume before dispatch: a disconnect during this read must not trigger another on reconnect.
+      trashResumePending = false;
+      if (trashDialog.open && !trashTarget && !trashScope) void loadTrashList();
+    }
     function syncTrashControls() {
       if (!trashEnabled()) { resetTrashView(); return; }
       if (trashScope && (!sameTrashScope(trashScope) ||
           (trashRevision !== null && currentSnapshot.revision !== trashRevision))) {
         trashRead++;
         trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
-        trashList.replaceChildren(); showTrashList();
+        trashList.replaceChildren(); trashEmpty.textContent = ''; showTrashList();
         if (trashDialog.open) trashStatus.textContent = 'Project changed. Refresh Trash before restoring.';
       }
       openTrash.hidden = false;
@@ -212,7 +229,9 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
     async function loadTrashList() {
       if (!trashEnabled() || !projectCommandsAvailable() || mutationInFlight) return;
       const scope = trashScopeNow(), read = ++trashRead;
-      trashScope = null; trashRevision = null; trashEntries = []; showTrashList();
+      // An interrupted read must be invalidated on an epoch change, just like a loaded list.
+      // No restore is eligible until the matching response supplies a revision and entries.
+      trashScope = scope; trashRevision = null; trashEntries = []; showTrashList();
       trashList.replaceChildren(); trashEmpty.textContent = '';
       trashStatus.textContent = 'Loading Trash…';
       try {
@@ -226,7 +245,7 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
         if (body.revision !== currentSnapshot.revision) {
           trashStatus.textContent = 'Tasks changed. Refresh tasks and Trash before restoring.'; return;
         }
-        trashScope = scope; trashRevision = body.revision; trashEntries = body.tasks;
+        trashRevision = body.revision; trashEntries = body.tasks;
         trashStatus.textContent = ''; renderTrashEntries();
       } catch (error) {
         if (read !== trashRead || !sameTrashScope(scope)) return;
@@ -275,6 +294,7 @@ export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): stri
     };
     trashDialog.onclose = () => {
       if (trashDialog.open) return; // An earlier close event may arrive after a rapid reopen.
+      trashResumePending = false;
       trashRead++; trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
     };
     confirmTrashAction.onclick = () => {

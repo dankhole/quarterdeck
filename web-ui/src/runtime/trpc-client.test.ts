@@ -30,3 +30,40 @@ it("aborts a preview's HTTP request independently of a simultaneous destination 
 	destination.abort();
 	await settled;
 });
+
+it.each(["Pi", "Codex"])("does not block other reads on %s model discovery", async (agent) => {
+	const fastResult =
+		agent === "Pi"
+			? { models: [{ provider: "example", id: "cached" }], usingCachedModels: true }
+			: { defaultBaseRef: "main" };
+	const fresh = { models: [] };
+	let finishRefresh!: (response: Response) => void;
+	const refreshResponse = new Promise<Response>((resolve) => {
+		finishRefresh = resolve;
+	});
+	const fetchMock = vi.fn((input: RequestInfo | URL) => {
+		const url = new URL(String(input), "http://localhost");
+		if (
+			url.pathname === "/api/trpc/runtime.getConfig" ||
+			url.searchParams.get("input") === JSON.stringify({ cachedOnly: true })
+		) {
+			const reply = { result: { data: fastResult } };
+			return Promise.resolve(Response.json(url.searchParams.has("batch") ? [reply] : reply));
+		}
+		return refreshResponse;
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	const { runtime } = getRuntimeTrpcClient(`${agent}-catalog-test`);
+	const onFastResult = vi.fn();
+	const discovery = agent === "Pi" ? runtime.piModels.query() : runtime.codexModels.query();
+	const other = agent === "Pi" ? runtime.piModels.query({ cachedOnly: true }) : runtime.getConfig.query();
+	const settled = Promise.allSettled([discovery, other.then(onFastResult)]);
+	try {
+		await vi.waitFor(() => expect(onFastResult).toHaveBeenCalledWith(fastResult));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	} finally {
+		finishRefresh(Response.json({ result: { data: fresh } }));
+		vi.unstubAllGlobals();
+	}
+	expect((await settled)[0]).toEqual({ status: "fulfilled", value: fresh });
+});

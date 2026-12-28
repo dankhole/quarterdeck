@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskCreateDialog } from "@/components/task/task-create-dialog";
+import { startImageRead } from "@/components/task/task-prompt-composer.test-helpers";
 import type * as DialogComponents from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeProjectSummary } from "@/runtime/types";
@@ -299,6 +300,7 @@ describe("TaskCreateDialog", () => {
 			root.unmount();
 		});
 		container.remove();
+		vi.restoreAllMocks();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 		} else {
@@ -378,7 +380,10 @@ describe("TaskCreateDialog", () => {
 			await act(async () => choices[1]?.click());
 			expect(onSelect).toHaveBeenCalledExactlyOnceWith("project-2");
 			expect(trigger.textContent).toBe("Store — /west/client");
+			const finish = startImageRead(dialog, "paste", "pending.png");
 			await act(async () => render("project-2"));
+			await act(async () => finish());
+			expect(dialog.querySelector('[aria-label="Preview pending.png"]')).not.toBeNull();
 			expect(trigger.textContent).toBe("Store — /east/store");
 			expect(requireTextarea(dialog)).toBe(prompt);
 			expect(prompt.value).toBe("1. Draft changelog\n2. Ship beta");
@@ -635,8 +640,80 @@ describe("TaskCreateDialog", () => {
 		expect(onCreateAndStart).toHaveBeenCalledOnce();
 	});
 
+	it("dismisses a pending file picker with Escape before closing the new task dialog", async () => {
+		dialogFixture.real = true;
+		const onOpenChange = vi.fn();
+		await act(async () => root.render(<Harness initialPrompt="@file" onOpenChange={onOpenChange} />));
+		const prompt = requireTextarea(document.body);
+		await act(async () => {
+			prompt.setSelectionRange(5, 5);
+			prompt.click();
+		});
+		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+		const pressEscape = () =>
+			act(async () => {
+				prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			});
+		await pressEscape();
+		expect(onOpenChange).not.toHaveBeenCalled();
+		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+		await pressEscape();
+		expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+	});
+
+	it("blocks both launch actions and shortcuts until all image reads settle, including errors", async () => {
+		const onCreateAndStart = vi.fn(() => null);
+		const onCreateStartAndOpen = vi.fn(() => null);
+		await act(async () =>
+			root.render(<Harness initialPrompt="Draft" {...{ onCreateAndStart, onCreateStartAndOpen }} />),
+		);
+		const finish = startImageRead(container, "picker", "first.png");
+		const fail = startImageRead(container, "drop", "failed.png");
+		const start = findButtonByText(container, "Start task");
+		const open = findButtonByText(container, "Start and open");
+		expect(start.disabled).toBe(true);
+		expect(open.disabled).toBe(true);
+		await act(async () => finish());
+		expect(start.disabled).toBe(true);
+		await act(async () => {
+			start.click();
+			open.click();
+			pressEnter(requireTextarea(container), { ctrlKey: true });
+			pressEnter(requireTextarea(container), { ctrlKey: true, shiftKey: true });
+			pressEnter(document.body, { ctrlKey: true, shiftKey: true });
+		});
+		expect(onCreateAndStart).not.toHaveBeenCalled();
+		expect(onCreateStartAndOpen).not.toHaveBeenCalled();
+		await act(async () => fail("error"));
+		expect(container.querySelector('[aria-label="Preview first.png"]')).not.toBeNull();
+		expect(start.disabled).toBe(false);
+		expect(open.disabled).toBe(false);
+		await act(async () => pressEnter(requireTextarea(container), { ctrlKey: true, shiftKey: true }));
+		expect(onCreateStartAndOpen).toHaveBeenCalledOnce();
+	});
+
+	it("discards a picker read that finishes after closing and reopening the dialog", async () => {
+		const render = (open: boolean) => act(async () => root.render(<Harness initialPrompt="Draft" open={open} />));
+		await render(true);
+		const finish = startImageRead(container, "picker", "cancelled.png");
+		await render(false);
+		await render(true);
+		expect(findButtonByText(container, "Start task").disabled).toBe(false);
+		await act(async () => finish());
+		expect(container.querySelector("[data-task-image-preview]")).toBeNull();
+	});
+
+	it("does not mutate a submitting draft when a drop finishes", async () => {
+		await act(async () => root.render(<Harness initialPrompt="Draft" />));
+		const finish = startImageRead(container, "drop", "late.png");
+		await act(async () => root.render(<Harness initialPrompt="Draft" submitting />));
+		await act(async () => finish());
+		expect(container.querySelector("[data-task-image-preview]")).toBeNull();
+	});
+
 	it("resets the composer when create-more is enabled and a task is created", async () => {
-		const onCreateAndStart = vi.fn(() => "task-1");
+		let accept!: (id: string) => void;
+		const onCreateAndStart = vi.fn(() => new Promise<string>((resolve) => (accept = resolve)));
 
 		await act(async () => {
 			root.render(
@@ -658,6 +735,9 @@ describe("TaskCreateDialog", () => {
 			findButtonByText(container, "Start task").click();
 		});
 
+		const finish = startImageRead(container, "paste", "previous.png");
+		await act(async () => accept("task-1"));
+		await act(async () => finish());
 		expect(onCreateAndStart).toHaveBeenCalledWith({ keepDialogOpen: true });
 		expect(requireTextarea(container).value).toBe("");
 		expect(container.querySelector("[data-task-image-preview]")).toBeNull();

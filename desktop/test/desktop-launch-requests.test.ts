@@ -13,7 +13,88 @@ const request: DesktopLaunchRequest = {
 	projectPath: "/private/tmp/first",
 };
 
+function validation() {
+	let resolve!: (valid: boolean) => void;
+	const promise = new Promise<boolean>((done) => {
+		resolve = done;
+	});
+	return { validate: () => promise, resolve };
+}
+
 describe("first and subsequent npm desktop launch requests", () => {
+	it.each([true, false])("orders project opens by arrival, not validation (older first: %s)", async (olderFirst) => {
+		const open = vi.fn(() => true);
+		const launches = new DesktopLaunchRequests(request, open);
+		const older = validation();
+		const newer = validation();
+		const first = launches.acceptSecondInstance(request, older.validate);
+		const second = launches.acceptSecondInstance({ ...request, projectPath: "/private/tmp/second" }, newer.validate);
+		if (olderFirst) {
+			older.resolve(true);
+			await first;
+			launches.deliver();
+			expect(open).not.toHaveBeenCalled();
+		}
+		newer.resolve(true);
+		await second;
+		expect(open).toHaveBeenCalledExactlyOnceWith("/private/tmp/second");
+		if (!olderFirst) {
+			older.resolve(true);
+			await first;
+		}
+		expect(open).toHaveBeenCalledOnce();
+	});
+
+	it("allows focus-only requests without retiring an open or bypassing validation", async () => {
+		const open = vi.fn(() => true);
+		const restore = vi.fn();
+		const launches = new DesktopLaunchRequests(request, open);
+		const pending = validation();
+		const first = launches.acceptSecondInstance(request, pending.validate);
+		const { projectPath: _path, ...focus } = request;
+		const validate = vi.fn(async () => true);
+		expect(await launches.acceptSecondInstance({ ...focus, version: "0.12.9" }, validate, restore)).toContain("Quit");
+		expect(validate).not.toHaveBeenCalled();
+		await launches.acceptSecondInstance(focus, validate, restore);
+		expect(validate).toHaveBeenCalledOnce();
+		expect(restore).toHaveBeenCalledOnce();
+		expect(open).not.toHaveBeenCalled();
+		pending.resolve(true);
+		await first;
+		expect(open).toHaveBeenCalledExactlyOnceWith(request.projectPath);
+	});
+
+	it("does not show an older validation failure after a newer project was admitted", async () => {
+		const open = vi.fn(() => true);
+		const launches = new DesktopLaunchRequests(request, open);
+		const pending = validation();
+		const older = launches.acceptSecondInstance(request, async () => {
+			await pending.validate();
+			throw new Error("unavailable");
+		});
+		await launches.acceptSecondInstance({ ...request, projectPath: "/private/tmp/second" }, async () => true);
+		pending.resolve(false);
+		expect(await older).toBeNull();
+		expect(open).toHaveBeenCalledExactlyOnceWith("/private/tmp/second");
+	});
+
+	it("retains a pending launch when a newer project fails filesystem validation", async () => {
+		const open = vi.fn(() => false);
+		const launches = new DesktopLaunchRequests(request, open);
+		launches.accept(request);
+		open.mockClear().mockReturnValue(true);
+		const pending = validation();
+		const second = launches.acceptSecondInstance({ ...request, projectPath: "/private/tmp/second" }, async () => {
+			await pending.validate();
+			throw new Error("unavailable");
+		});
+		launches.deliver();
+		expect(open).not.toHaveBeenCalled();
+		pending.resolve(false);
+		expect(await second).toContain("unavailable");
+		expect(open).toHaveBeenCalledExactlyOnceWith(request.projectPath);
+	});
+
 	it("waits for renderer admission on first launch and routes a later launch through the same sender", () => {
 		const open = vi.fn(() => false);
 		const launches = new DesktopLaunchRequests(request, open);
@@ -27,6 +108,25 @@ describe("first and subsequent npm desktop launch requests", () => {
 		expect(launches.accept({ ...request, projectPath: "/private/tmp/second" })).toBeNull();
 		expect(open).toHaveBeenLastCalledWith("/private/tmp/second");
 	});
+	it("keeps admission gates on retries after a cancelled refresh or document quit", () => {
+		let refreshing = true;
+		let quitPending = true;
+		const send = vi.fn();
+		const launches = new DesktopLaunchRequests(request, (path) => {
+			if (refreshing || quitPending) return false;
+			send(path);
+			return true;
+		});
+		launches.accept(request);
+		refreshing = false;
+		launches.deliver();
+		expect(send).not.toHaveBeenCalled();
+		quitPending = false;
+		launches.deliver();
+		launches.deliver();
+		expect(send).toHaveBeenCalledExactlyOnceWith(request.projectPath);
+	});
+
 	it("does not let a refusal replace an already admitted pending request", () => {
 		const open = vi.fn(() => false);
 		const launches = new DesktopLaunchRequests(request, open);

@@ -1,6 +1,15 @@
 import { ImagePlus, Paperclip } from "lucide-react";
-import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, ReactElement, ReactNode } from "react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type {
+	ChangeEvent,
+	ClipboardEvent,
+	Dispatch,
+	DragEvent,
+	KeyboardEvent,
+	ReactElement,
+	ReactNode,
+	SetStateAction,
+} from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type InlineCompletionItem, InlineCompletionPicker } from "@/components/app/inline-completion-picker";
 import {
 	applyComposerCompletion,
@@ -17,7 +26,6 @@ import { useDebouncedEffect } from "@/utils/react-use";
 import {
 	ACCEPTED_TASK_IMAGE_INPUT_ACCEPT,
 	collectImageFilesFromDataTransfer,
-	extractImagesFromDataTransfer,
 	fileToTaskImage,
 } from "@/utils/task-image-input";
 
@@ -25,12 +33,18 @@ const FILE_MENTION_LIMIT = 8;
 const MENTION_QUERY_DEBOUNCE_MS = 120;
 const TEXTAREA_MAX_HEIGHT = 200;
 
+interface MentionSearch {
+	projectId: string;
+	query: string;
+}
+
 interface TaskPromptComposerProps {
 	id?: string;
 	value: string;
 	onValueChange: (value: string) => void;
 	images?: TaskImage[];
-	onImagesChange?: (images: TaskImage[]) => void;
+	onImagesChange?: Dispatch<SetStateAction<TaskImage[]>>;
+	onImageReadsPendingChange?: (pending: boolean) => void;
 	onSubmit?: () => void;
 	onShiftSubmit?: () => void;
 	onEscape?: () => void;
@@ -52,6 +66,7 @@ export function TaskPromptComposer({
 	onValueChange,
 	images = [],
 	onImagesChange,
+	onImageReadsPendingChange,
 	onSubmit,
 	onShiftSubmit,
 	onEscape,
@@ -73,11 +88,7 @@ export function TaskPromptComposer({
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const fieldName = id ?? "task-prompt";
-	const mentionSearchRequestIdRef = useRef(0);
 	const [cursorIndex, setCursorIndex] = useState(0);
-	const [mentionItems, setMentionItems] = useState<InlineCompletionItem[]>([]);
-	const [mentionInsertTextMap, setMentionInsertTextMap] = useState(new Map<string, string>());
-	const [isMentionSearchLoading, setIsMentionSearchLoading] = useState(false);
 	const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0);
 	const [isSuggestionPickerOpen, setIsSuggestionPickerOpen] = useState(false);
 	const [isDragOver, setIsDragOver] = useState(false);
@@ -105,59 +116,44 @@ export function TaskPromptComposer({
 		return token;
 	}, [cursorIndex, value]);
 
-	// Keep the prompt, but never offer matches (including late replies) from a previous destination.
-	useEffect(() => {
-		mentionSearchRequestIdRef.current += 1;
-		setMentionItems([]);
-		setMentionInsertTextMap(new Map());
-		setIsMentionSearchLoading(false);
-	}, [enabled, projectId, Boolean(activeToken)]);
+	// Scope the picker and keyboard acceptance to the current token, even during debounce.
+	const search = useMemo(
+		() => (enabled && activeToken && projectId ? { projectId, query: activeToken.query } : null),
+		[activeToken, enabled, projectId],
+	);
+	const [matches, setMatches] = useState<{ search: MentionSearch; items: InlineCompletionItem[] } | null>(null);
+	const currentSearch = useRef(search);
+	useLayoutEffect(() => {
+		currentSearch.current = search;
+		return () => {
+			currentSearch.current = null;
+		};
+	}, [search]);
 
 	useDebouncedEffect(
 		() => {
-			if (!enabled || !activeToken || !projectId) {
-				return;
-			}
-			const requestId = ++mentionSearchRequestIdRef.current;
-			setIsMentionSearchLoading(true);
+			if (!search || currentSearch.current !== search) return;
 			void (async () => {
+				let items: InlineCompletionItem[];
 				try {
-					const trpcClient = getRuntimeTrpcClient(projectId);
+					const trpcClient = getRuntimeTrpcClient(search.projectId);
 					const payload = await trpcClient.project.searchFiles.query({
-						query: activeToken.query,
+						query: search.query,
 						limit: FILE_MENTION_LIMIT,
 					});
-					if (requestId !== mentionSearchRequestIdRef.current) {
-						return;
-					}
 					const files = Array.isArray(payload.files) ? payload.files : [];
-					const insertMap = new Map<string, string>();
-					const items: InlineCompletionItem[] = files.map((file) => {
-						const insertText = buildMentionInsertText(file.path);
-						insertMap.set(file.path, insertText);
-						return { id: file.path, label: file.path };
-					});
-					setMentionItems(items);
-					setMentionInsertTextMap(insertMap);
+					items = files.map(({ path }) => ({ id: path, label: path }));
 				} catch {
-					if (requestId === mentionSearchRequestIdRef.current) {
-						setMentionItems([]);
-						setMentionInsertTextMap(new Map());
-					}
-				} finally {
-					if (requestId === mentionSearchRequestIdRef.current) {
-						setIsMentionSearchLoading(false);
-					}
+					items = [];
 				}
+				if (currentSearch.current === search) setMatches({ search, items });
 			})();
 		},
 		MENTION_QUERY_DEBOUNCE_MS,
-		[activeToken, enabled, projectId],
+		[search],
 	);
 
-	const suggestions = useMemo(() => {
-		return enabled && activeToken ? mentionItems : [];
-	}, [activeToken, enabled, mentionItems]);
+	const suggestions = matches && matches.search === search ? matches.items : [];
 
 	useEffect(() => {
 		setSelectedSuggestionIndex(0);
@@ -184,7 +180,7 @@ export function TaskPromptComposer({
 			if (!activeToken) {
 				return;
 			}
-			const insertText = mentionInsertTextMap.get(item.id) ?? `@${item.id}`;
+			const insertText = buildMentionInsertText(item.id);
 			const next = applyComposerCompletion(value, activeToken, insertText);
 			onValueChange(next.value);
 			window.requestAnimationFrame(() => {
@@ -196,13 +192,19 @@ export function TaskPromptComposer({
 				setCursorIndex(next.cursor);
 			});
 		},
-		[activeToken, mentionInsertTextMap, onValueChange, value],
+		[activeToken, onValueChange, value],
 	);
 
+	const imageReads = useRef({ pending: 0 });
+	const showSuggestions = Boolean(enabled && isSuggestionPickerOpen && activeToken);
 	const handleTextareaKeyDown = useCallback(
 		(event: KeyboardEvent<HTMLTextAreaElement>) => {
 			if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 				if (event.altKey) return;
+				if (imageReads.current.pending) {
+					event.preventDefault();
+					return;
+				}
 				const submit = event.shiftKey ? onShiftSubmit : onSubmit;
 				if (!submit) return;
 				event.preventDefault();
@@ -210,8 +212,19 @@ export function TaskPromptComposer({
 				return;
 			}
 
-			const canShowSuggestions = isSuggestionPickerOpen && suggestions.length > 0;
-			if (canShowSuggestions && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				if (showSuggestions) {
+					event.stopPropagation();
+					setIsSuggestionPickerOpen(false);
+				} else {
+					onEscape?.();
+				}
+				return;
+			}
+
+			if (!showSuggestions || !suggestions.length) return;
+			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				const direction = event.key === "ArrowDown" ? 1 : -1;
 				setSelectedSuggestionIndex((index) => {
@@ -227,45 +240,63 @@ export function TaskPromptComposer({
 				return;
 			}
 
-			if (canShowSuggestions && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
+			if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+				// Home or a selection change can move the caret before its keyup reaches us.
+				const input = event.currentTarget;
+				if (input.value !== value || input.selectionStart !== cursorIndex || input.selectionEnd !== cursorIndex) {
+					setCursorIndex(input.selectionStart === input.selectionEnd ? input.selectionStart : -1);
+					return;
+				}
 				event.preventDefault();
 				const selectedItem = suggestions[selectedSuggestionIndex] ?? suggestions[0];
 				if (selectedItem) {
 					applySuggestion(selectedItem);
 				}
-				return;
-			}
-
-			if (event.key === "Escape" && canShowSuggestions) {
-				event.preventDefault();
-				setIsSuggestionPickerOpen(false);
-				return;
-			}
-
-			if (event.key === "Escape") {
-				event.preventDefault();
-				onEscape?.();
 			}
 		},
 		[
 			applySuggestion,
-			isSuggestionPickerOpen,
+			cursorIndex,
 			onEscape,
 			onSubmit,
 			onShiftSubmit,
 			selectedSuggestionIndex,
+			showSuggestions,
 			suggestions,
+			value,
 		],
 	);
 
-	const appendImages = useCallback(
-		(newImages: TaskImage[]) => {
-			if (!onImagesChange || newImages.length === 0) {
-				return;
+	// A keyed composer owns one draft, even when its destination changes. Retire
+	// pending reads on unmount or submission, not when another batch starts.
+	const canEditImages = enabled && !disabled && Boolean(onImagesChange);
+	useLayoutEffect(() => {
+		return () => {
+			if (imageReads.current.pending) onImageReadsPendingChange?.(false);
+			imageReads.current = { pending: 0 };
+		};
+	}, [canEditImages, onImageReadsPendingChange]);
+
+	const appendImageFiles = useCallback(
+		async (files: File[]) => {
+			if (!canEditImages || !onImagesChange || !files.length) return;
+			const reads = imageReads.current;
+			reads.pending += 1;
+			if (reads.pending === 1) onImageReadsPendingChange?.(true);
+			try {
+				const additions: TaskImage[] = [];
+				for (const file of files) {
+					const image = await fileToTaskImage(file).catch(() => null);
+					if (reads !== imageReads.current) return;
+					if (image) additions.push(image);
+				}
+				if (additions.length) onImagesChange((current) => [...current, ...additions]);
+			} finally {
+				reads.pending -= 1;
+				if (reads === imageReads.current && !reads.pending) onImageReadsPendingChange?.(false);
 			}
-			onImagesChange([...images, ...newImages]);
 		},
-		[images, onImagesChange],
+		[canEditImages, onImageReadsPendingChange, onImagesChange],
 	);
 
 	const handlePaste = useCallback(
@@ -278,12 +309,9 @@ export function TaskPromptComposer({
 				return;
 			}
 			event.preventDefault();
-			void (async () => {
-				const newImages = await extractImagesFromDataTransfer(event.clipboardData);
-				appendImages(newImages);
-			})();
+			void appendImageFiles(imageFiles);
 		},
-		[appendImages, onImagesChange],
+		[appendImageFiles, onImagesChange],
 	);
 
 	const handleDrop = useCallback(
@@ -297,12 +325,9 @@ export function TaskPromptComposer({
 				return;
 			}
 			event.preventDefault();
-			void (async () => {
-				const newImages = await extractImagesFromDataTransfer(event.dataTransfer);
-				appendImages(newImages);
-			})();
+			void appendImageFiles(imageFiles);
 		},
-		[appendImages, onImagesChange],
+		[appendImageFiles, onImagesChange],
 	);
 
 	const handleDragOver = useCallback(
@@ -331,9 +356,9 @@ export function TaskPromptComposer({
 
 	const handleRemoveImage = useCallback(
 		(imageId: string) => {
-			onImagesChange?.(images.filter((image) => image.id !== imageId));
+			if (canEditImages) onImagesChange?.((current) => current.filter((image) => image.id !== imageId));
 		},
-		[images, onImagesChange],
+		[canEditImages, onImagesChange],
 	);
 
 	const handleAttachClick = useCallback(() => {
@@ -347,21 +372,10 @@ export function TaskPromptComposer({
 			}
 			const files = Array.from(event.currentTarget.files);
 			event.currentTarget.value = "";
-			void (async () => {
-				const newImages: TaskImage[] = [];
-				for (const file of files) {
-					const image = await fileToTaskImage(file);
-					if (image) {
-						newImages.push(image);
-					}
-				}
-				appendImages(newImages);
-			})();
+			void appendImageFiles(files);
 		},
-		[appendImages, onImagesChange],
+		[appendImageFiles, onImagesChange],
 	);
-
-	const showSuggestions = Boolean(enabled && isSuggestionPickerOpen && activeToken);
 
 	return (
 		<div
@@ -390,7 +404,7 @@ export function TaskPromptComposer({
 					selectedIndex={selectedSuggestionIndex}
 					onSelectItem={applySuggestion}
 					onHoverItem={setSelectedSuggestionIndex}
-					isLoading={isMentionSearchLoading}
+					isLoading={Boolean(search && matches?.search !== search)}
 					loadingMessage="Loading files..."
 					emptyMessage="No matching files."
 				>

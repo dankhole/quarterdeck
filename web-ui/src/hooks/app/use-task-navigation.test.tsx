@@ -65,6 +65,18 @@ describe("shared task navigation", () => {
 		vi.clearAllMocks();
 	});
 
+	it("retires pending project opens on accepted same-project navigation, not a refusal", async () => {
+		const onAccepted = vi.fn();
+		await render({ onAccepted, taskDraftCount: 1 });
+		expect(await request()).toBe(false);
+		expect(onAccepted).not.toHaveBeenCalled();
+		await render({ taskDraftCount: 0 });
+		expect(await request()).toBe(true);
+		expect(onAccepted).toHaveBeenCalledOnce();
+		expect(onAccepted).toHaveBeenCalledBefore(vi.mocked(input.commitTaskDestination));
+		expect(input.loadTaskProject).not.toHaveBeenCalled();
+	});
+
 	it("protects drafts with the existing notification message before attempting a switch", async () => {
 		await render({ ...firstScope, taskDraftCount: 1 });
 		expect(await request()).toBe(false);

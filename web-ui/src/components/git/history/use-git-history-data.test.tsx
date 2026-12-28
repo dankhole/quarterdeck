@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GitHistoryView } from "@/components/git/git-history-view";
 import { type UseGitHistoryDataResult, useGitHistoryData } from "@/components/git/history/use-git-history-data";
 import type {
 	RuntimeGitCommitDiffResponse,
@@ -16,6 +17,9 @@ const getGitLogQueryMock = vi.hoisted(() => vi.fn());
 const getCommitDiffQueryMock = vi.hoisted(() => vi.fn());
 const getChangesQueryMock = vi.hoisted(() => vi.fn());
 const getWorkdirChangesQueryMock = vi.hoisted(() => vi.fn());
+const getFileDiffQueryMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/resize/layout-customizations", () => ({ useLayoutResetEffect: () => {} }));
 
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: () => ({
@@ -35,6 +39,7 @@ vi.mock("@/runtime/trpc-client", () => ({
 			getWorkdirChanges: {
 				query: getWorkdirChangesQueryMock,
 			},
+			getFileDiff: { query: getFileDiffQueryMock },
 		},
 	}),
 }));
@@ -133,11 +138,18 @@ function createDiffResponse(hash: string): RuntimeGitCommitDiffResponse {
 	};
 }
 
-function createWorkdirChangesResponse(): RuntimeWorkdirChangesResponse {
+function createWorkdirChangesResponse(...paths: string[]): RuntimeWorkdirChangesResponse {
 	return {
 		repoRoot: "/tmp/project",
 		generatedAt: nextGeneratedAt++,
-		files: [],
+		files: paths.map((path) => ({
+			path,
+			status: "modified",
+			additions: 1,
+			deletions: 1,
+			oldText: null,
+			newText: null,
+		})),
 	};
 }
 
@@ -193,6 +205,7 @@ describe("useGitHistoryData", () => {
 		getCommitDiffQueryMock.mockReset();
 		getChangesQueryMock.mockReset();
 		getWorkdirChangesQueryMock.mockReset();
+		getFileDiffQueryMock.mockReset();
 		nextGeneratedAt = 1;
 
 		getGitRefsQueryMock.mockImplementation(async (taskScope: { taskId: string; baseRef: string } | null) =>
@@ -227,6 +240,112 @@ describe("useGitHistoryData", () => {
 			(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
 				previousActEnvironment;
 		}
+	});
+
+	it("rejects retained refresh callbacks from another task or an earlier activation", async () => {
+		getChangesQueryMock.mockImplementation(async ({ taskId }: { taskId: string }) =>
+			createWorkdirChangesResponse(`${taskId}.txt`),
+		);
+		let latest!: UseGitHistoryDataResult;
+		function History({ taskScope, enabled }: { taskScope: { taskId: string; baseRef: string }; enabled: boolean }) {
+			latest = useGitHistoryData({ projectId: "project-1", gitSummary: null, taskScope, enabled });
+			return null;
+		}
+		const taskA = { taskId: "a", baseRef: "main" };
+		const taskB = { taskId: "b", baseRef: "main" };
+		await act(async () => root.render(<History taskScope={taskA} enabled />));
+		const refreshA = latest.refresh;
+		await act(async () => root.render(<History taskScope={taskB} enabled />));
+		await act(async () => latest.selectWorkingCopy());
+		expect(latest.diffSource?.files[0]?.path).toBe("b.txt");
+		const refreshB = latest.refresh;
+		getChangesQueryMock.mockClear();
+		getGitRefsQueryMock.mockClear();
+		getGitLogQueryMock.mockClear();
+		await act(async () => refreshA());
+		expect(latest.diffSource?.files[0]?.path).toBe("b.txt");
+		expect(getChangesQueryMock).not.toHaveBeenCalled();
+		expect(getGitRefsQueryMock).not.toHaveBeenCalled();
+		expect(getGitLogQueryMock).not.toHaveBeenCalled();
+
+		await act(async () => root.render(<History taskScope={taskB} enabled={false} />));
+		await act(async () => root.render(<History taskScope={taskB} enabled />));
+		getChangesQueryMock.mockClear();
+		await act(async () => refreshB({ background: true }));
+		expect(getChangesQueryMock).not.toHaveBeenCalled();
+		await act(async () => latest.refresh({ background: true }));
+		expect(getChangesQueryMock).toHaveBeenCalledExactlyOnceWith(taskB);
+	});
+
+	async function openWorkingCopy(...paths: string[]) {
+		getWorkdirChangesQueryMock.mockImplementation(async () => createWorkdirChangesResponse(...paths));
+		let latest!: UseGitHistoryDataResult;
+		function History() {
+			latest = useGitHistoryData({
+				projectId: "project-1",
+				gitSummary: { ...createGitSummary("main"), changedFiles: paths.length },
+			});
+			return <GitHistoryView projectId="project-1" gitHistory={latest} />;
+		}
+		await act(async () => root.render(<History />));
+		await act(async () => latest.selectWorkingCopy());
+		return () => latest;
+	}
+
+	it("expands tree selections and loads inactive headers with the tree hidden", async () => {
+		getFileDiffQueryMock.mockImplementation(async ({ path }: { path: string }) => ({
+			path,
+			oldText: "before",
+			newText: `after ${path}`,
+		}));
+		const history = await openWorkingCopy("a.txt", "b.txt", "c.txt");
+		const [a, , c] = container.querySelectorAll<HTMLButtonElement>(".kb-diff-file-header");
+		if (!a || !c) throw new Error("Missing file headers");
+		const treeToggle = container.querySelector<HTMLButtonElement>(
+			".kb-git-working-copy-header button[aria-controls]",
+		)!;
+		const tree = document.getElementById(treeToggle.getAttribute("aria-controls")!)!;
+		const selectInTree = (path: string) => tree.querySelector(`[title="${path}"]`)!.closest("button")!.click();
+		await act(async () => a.click());
+		expect(a.getAttribute("aria-expanded")).toBe("false");
+		await act(async () => selectInTree("b.txt"));
+		await act(async () => selectInTree("a.txt"));
+		expect(a.getAttribute("aria-expanded")).toBe("true");
+		expect(a.parentElement?.textContent).toContain("after a.txt");
+		await act(async () => a.click());
+		await act(async () => selectInTree("a.txt"));
+		expect(a.getAttribute("aria-expanded")).toBe("true");
+		await act(async () => treeToggle.click());
+		expect(tree.hidden).toBe(true);
+		expect(getFileDiffQueryMock).toHaveBeenCalledTimes(2);
+		expect(c.getAttribute("aria-label")).toBe("Load diff for c.txt");
+		await act(async () => c.click());
+		expect(history().selectedDiffPath).toBe("c.txt");
+		expect(c.getAttribute("aria-expanded")).toBe("true");
+		expect(c.parentElement?.textContent).toContain("after c.txt");
+		expect(getFileDiffQueryMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("refreshes a selected working-copy diff on new list generations and settles unavailable reads", async () => {
+		const path = "notes.txt";
+		getFileDiffQueryMock
+			.mockResolvedValueOnce({ path, oldText: "old", newText: "first" })
+			.mockResolvedValueOnce({ path, oldText: "old", newText: "second" })
+			.mockRejectedValueOnce(new Error("read failed"))
+			.mockResolvedValueOnce({ path, oldText: null, newText: null });
+		const history = await openWorkingCopy(path);
+		const panel = () => container.querySelector("[data-diff-scroll-container]")?.textContent;
+		expect(panel()).toContain("first");
+		await act(async () => history().refresh({ background: true }));
+		expect(panel()).toContain("second");
+		expect(panel()).not.toContain("first");
+		await act(async () => history().refresh({ background: true }));
+		expect(panel()).toContain("Could not load diff.");
+		expect(panel()).not.toContain("Loading diff");
+		await act(async () => history().refresh({ background: true }));
+		expect(panel()).toContain("No textual diff available.");
+		expect(panel()).not.toContain("Loading diff");
+		expect(getFileDiffQueryMock).toHaveBeenCalledTimes(4);
 	});
 
 	it("refreshes refs and history after the checkout summary changes branches", async () => {

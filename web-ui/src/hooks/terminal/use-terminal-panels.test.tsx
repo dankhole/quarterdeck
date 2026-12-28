@@ -12,6 +12,7 @@ import type { CardSelection } from "@/types";
 const mocks = vi.hoisted(() => ({
 	start: vi.fn(),
 	stop: vi.fn(),
+	sendInput: vi.fn(),
 	client: vi.fn(),
 	dispose: vi.fn(),
 	write: vi.fn(),
@@ -95,11 +96,11 @@ function HookHarness({
 		selectedCard,
 		projectGit: null,
 		configDefaultBaseRef: "",
-		agentCommand: null,
+		agentCommand: "codex",
 		shellAutoRestartEnabled,
 		sessions: sessionOverride ?? sessions,
 		upsertSession,
-		sendTaskSessionInput: async () => ({ ok: true }),
+		sendTaskSessionInput: mocks.sendInput,
 	});
 	useEffect(() => onSnapshot({ ...result, sessions }), [result, sessions, onSnapshot]);
 	return null;
@@ -144,6 +145,7 @@ describe("useTerminalPanels", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		for (const mock of Object.values(mocks)) mock.mockReset();
+		mocks.sendInput.mockResolvedValue({ ok: true });
 		mocks.client.mockImplementation(() => ({
 			runtime: {
 				startShellSession: { mutate: mocks.start },
@@ -184,6 +186,43 @@ describe("useTerminalPanels", () => {
 		container.remove();
 		actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 		vi.useRealTimers();
+	});
+
+	it("reports a failed home agent command once and stays quiet on success", async () => {
+		await render();
+		mocks.sendInput.mockResolvedValueOnce({ ok: false, message: "Shell unavailable." });
+		await action(latestSnapshot.handleSendAgentCommandToHomeTerminal);
+		expect(mocks.sendInput).toHaveBeenCalledExactlyOnceWith(HOME, "codex", { intent: "submit", appendNewline: true });
+		expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("Shell unavailable.");
+		await action(latestSnapshot.handleSendAgentCommandToHomeTerminal);
+		expect(mocks.sendInput).toHaveBeenCalledTimes(2);
+		expect(mocks.notify).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a rejected detail agent command without retrying against another session", async () => {
+		await render(createSelection("task-a"), "project-1", {
+			[DETAIL_A]: createSummary(DETAIL_A, { taskCreatedAt: 1 }),
+		});
+		mocks.sendInput.mockRejectedValueOnce(new Error("Terminal disconnected."));
+		await action(latestSnapshot.handleSendAgentCommandToDetailTerminal);
+		expect(mocks.sendInput).toHaveBeenCalledExactlyOnceWith(DETAIL_A, "codex", {
+			intent: "submit",
+			appendNewline: true,
+			sessionInstanceId: `${DETAIL_A}:instance`,
+		});
+		expect(mocks.notify).toHaveBeenCalledExactlyOnceWith("Terminal disconnected.");
+	});
+
+	it("reports a failed agent command even without a failure message", async () => {
+		await render();
+		mocks.sendInput
+			.mockResolvedValueOnce({ ok: false })
+			.mockResolvedValueOnce({ ok: false, message: "   " })
+			.mockRejectedValueOnce(new Error());
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			await action(latestSnapshot.handleSendAgentCommandToHomeTerminal);
+			expect(mocks.notify).toHaveBeenNthCalledWith(attempt, "Could not send the agent command to the terminal.");
+		}
 	});
 
 	it("starts lazily and hides, collapses, navigates, resets, and disconnects without stopping shells", async () => {

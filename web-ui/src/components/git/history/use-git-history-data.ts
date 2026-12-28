@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { GitCommitDiffSource } from "@/components/git/history/git-commit-diff-panel";
 import { areGitRefsResponsesEqual, areWorkdirChangesRevisionsEqual } from "@/runtime/query-equality";
@@ -122,6 +122,16 @@ export function useGitHistoryData({
 	const scopeKey = `${projectId ?? "__none__"}:${taskScope?.taskId ?? "__home__"}:${taskScope?.baseRef ?? "__home__"}`;
 	const prevScopeKeyRef = useRef(scopeKey);
 	const isScopeTransitioning = prevScopeKeyRef.current !== scopeKey;
+
+	// Async Git actions can retain refresh across task changes or closing and reopening History.
+	const activation = useMemo(() => ({ scopeKey, enabled }), [scopeKey, enabled]);
+	const activeHistoryRef = useRef<typeof activation | null>(null);
+	useLayoutEffect(() => {
+		activeHistoryRef.current = activation;
+		return () => {
+			activeHistoryRef.current = null;
+		};
+	}, [activation]);
 
 	const prevBranchRef = useRef(gitSummary?.currentBranch ?? null);
 	useEffect(() => {
@@ -485,11 +495,9 @@ export function useGitHistoryData({
 
 	const diffSource = useMemo((): GitCommitDiffSource | null => {
 		if (viewMode === "working-copy") {
-			const files = workingCopyQuery.data?.files;
-			if (!files) {
-				return null;
-			}
-			return { type: "working-copy", files };
+			if (!workingCopyQuery.data) return null;
+			const { files, generatedAt } = workingCopyQuery.data;
+			return { type: "working-copy", files, generatedAt };
 		}
 		const commitFiles =
 			diffQuery.data?.reviewScopeKey === scopeKey && diffQuery.data.selectedCommitHash === selectedCommitHash
@@ -499,7 +507,7 @@ export function useGitHistoryData({
 			return null;
 		}
 		return { type: "commit", files: commitFiles };
-	}, [diffQuery.data, scopeKey, selectedCommitHash, viewMode, workingCopyQuery.data?.files]);
+	}, [diffQuery.data, scopeKey, selectedCommitHash, viewMode, workingCopyQuery.data]);
 
 	const selectedCommit = commits.find((commit) => commit.hash === selectedCommitHash) ?? null;
 	const isDiffLoading =
@@ -527,7 +535,7 @@ export function useGitHistoryData({
 
 	const refresh = useCallback(
 		(options?: GitHistoryRefreshOptions) => {
-			if (!enabled || isScopeTransitioning) {
+			if (activeHistoryRef.current !== activation || !activation.enabled || isScopeTransitioning) {
 				return;
 			}
 			const isBackgroundRefresh = options?.background === true;
@@ -555,7 +563,7 @@ export function useGitHistoryData({
 			}
 		},
 		[
-			enabled,
+			activation,
 			isScopeTransitioning,
 			isLoadingMoreCommits,
 			isLogLoading,

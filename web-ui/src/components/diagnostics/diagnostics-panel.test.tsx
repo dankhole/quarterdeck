@@ -184,6 +184,29 @@ describe("Diagnostics workspace layout", () => {
 		return { panel, aside };
 	}
 
+	it("keeps the active event filter visible and removable when its last record disappears", () => {
+		const diagnostics = { ...createDiagnostics(), nameFilter: "example.event" };
+		const render = (availableNames: string[]) =>
+			act(() => {
+				root.render(
+					<TooltipProvider>
+						<DiagnosticsPanel diagnostics={{ ...diagnostics, availableNames }} sidebar={null} embedded />
+					</TooltipProvider>,
+				);
+			});
+		render(["example.event"]);
+		const select = container.querySelector<HTMLSelectElement>('[aria-label="Diagnostic event filter"]');
+		if (!select) throw new Error("Missing event filter");
+		expect(select.options).toHaveLength(2);
+		render([]);
+		expect(select.value).toBe("example.event");
+		act(() => {
+			select.value = "";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(diagnostics.setNameFilter).toHaveBeenCalledWith("");
+	});
+
 	function resizeWorkspace(width: number) {
 		viewportWidth = width;
 		act(() => {

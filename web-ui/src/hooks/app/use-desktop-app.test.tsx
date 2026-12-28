@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { showAppToast } from "@/components/app-toaster";
 import { getDesktopFileEditorRecoveryCommitStatus } from "@/hooks/git/desktop-file-editor-recovery";
 import {
 	clearCachedFileEditorTabs,
@@ -173,6 +174,46 @@ describe("desktop frontend lifecycle bridge", () => {
 		expect(guard?.()).toBe(false);
 		act(() => openProject?.({ runtimeGeneration: "current", projectPath: "/private/tmp/another" }));
 		expect(open).toHaveBeenCalledTimes(1);
+	});
+
+	it("retires older guards only for current-generation launches, even if drafts block the latest", () => {
+		const open = vi.fn(async (_path: string, _guard: () => boolean) => {});
+		props = { ...props, openProjectByPath: open };
+		mount();
+		const launch = { runtimeGeneration: "current", projectPath: "/private/tmp/project" };
+		act(() => openProject?.(launch));
+		const first = open.mock.calls[0]?.[1];
+		act(() => openProject?.({ ...launch, runtimeGeneration: "old" }));
+		expect(first?.()).toBe(true);
+		act(() => openProject?.({ ...launch, projectPath: "/private/tmp/second" }));
+		const second = open.mock.calls[1]?.[1];
+		expect(first?.()).toBe(false);
+		expect(second?.()).toBe(true);
+		props = { ...props, taskDraftCount: 1 };
+		mount();
+		act(() => openProject?.(launch));
+		expect(open).toHaveBeenCalledTimes(2);
+		expect(second?.()).toBe(false);
+		expect(showAppToast).toHaveBeenCalledOnce();
+		props = { ...props, taskDraftCount: 0 };
+		mount();
+		expect(second?.()).toBe(false);
+	});
+
+	it("does not revive a registration after the runtime reconnects", () => {
+		const open = vi.fn(async (_path: string, _guard: () => boolean) => {});
+		const cancelPendingProjectOpen = vi.fn();
+		props = { ...props, openProjectByPath: open, cancelPendingProjectOpen };
+		mount();
+		act(() => openProject?.({ runtimeGeneration: "current", projectPath: "/private/tmp/project" }));
+		const guard = open.mock.calls[0]?.[1];
+		props = { ...props, runtimeConnected: false };
+		mount();
+		expect(cancelPendingProjectOpen).toHaveBeenCalledOnce();
+		expect(guard?.()).toBe(false);
+		props = { ...props, runtimeConnected: true };
+		mount();
+		expect(guard?.()).toBe(false);
 	});
 
 	it("preserves hidden file and Settings drafts before an npm project open", () => {
@@ -355,6 +396,8 @@ describe("desktop frontend lifecycle bridge", () => {
 	});
 
 	it("seals input before final readiness and unlocks only the matching transition", () => {
+		const cancelPendingProjectOpen = vi.fn();
+		props = { ...props, cancelPendingProjectOpen };
 		mount();
 		act(() =>
 			preflight?.({
@@ -366,6 +409,7 @@ describe("desktop frontend lifecycle bridge", () => {
 		);
 		expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ decision: "ready" }));
 		expect(publish.mock.lastCall?.[0].commands).toEqual([]);
+		expect(cancelPendingProjectOpen).toHaveBeenCalledOnce();
 		const key = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
 		container.dispatchEvent(key);
 		expect(key.defaultPrevented).toBe(true);

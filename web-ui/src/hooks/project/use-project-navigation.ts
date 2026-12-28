@@ -1,3 +1,4 @@
+import type { RuntimeProjectAddResponse } from "@runtime-contract";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyError, showAppToast } from "@/components/app-toaster";
 import type { TaskNavigationAction } from "@/hooks/app/task-navigation";
@@ -36,7 +37,12 @@ interface UseProjectNavigationInput {
 	cancelTaskNavigation?: () => void;
 }
 
-type ManualProjectPathPhase = "closed" | "editing";
+interface ProjectRegistration {
+	path: string;
+	intent: number;
+	groupId?: string;
+	canNavigate?: () => boolean;
+}
 
 export interface ProjectSwitch {
 	readonly projectId: string | null;
@@ -72,6 +78,7 @@ export interface UseProjectNavigationResult {
 	isProjectSwitching: boolean;
 	/** Only actual project navigation, not the initial URL's resolution. */
 	projectSwitch: ProjectSwitch | null;
+	cancelPendingProjectOpen: () => void;
 	handleSelectProject: (projectId: string) => void;
 	loadTaskDestinationProject: (request: TaskNavigationAction, projectId: string) => void;
 	returnFromTaskDestinationProject: (request: TaskNavigationAction, sourceProjectId: string | null) => void;
@@ -90,7 +97,7 @@ export function useProjectNavigation({
 	onProjectSwitchStart,
 	cancelTaskNavigation,
 }: UseProjectNavigationInput): UseProjectNavigationResult {
-	const addToGroupRef = useRef<string | undefined>(undefined);
+	const projectIntent = useRef(0);
 	const [requestedProjectId, setRequestedProjectId] = useState<string | null>(() => {
 		if (typeof window === "undefined") {
 			return null;
@@ -100,11 +107,15 @@ export function useProjectNavigation({
 	const [projectSwitch, setProjectSwitch] = useState<ProjectSwitch | null>(null);
 	const [pendingAddedProjectId, setPendingAddedProjectId] = useState<string | null>(null);
 	const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
-	const [pendingGitInitializationPath, setPendingGitInitializationPath] = useState<string | null>(null);
-	const [isInitializingGitProject, setIsInitializingGitProject] = useState(false);
-	const [manualProjectPathPhase, setManualProjectPathPhase] = useState<ManualProjectPathPhase>("closed");
+	const [pendingGit, setPendingGit] = useState<ProjectRegistration | null>(null);
+	const [initializingGit, setInitializingGit] = useState<ProjectRegistration | null>(null);
+	const isInitializingGitProject = pendingGit !== null && initializingGit === pendingGit;
+	const [manualProject, setManualProject] = useState<{ groupId?: string } | null>(null);
 	const { isLoading: isAddingManualProject, run: runManualProjectAdd } = useLoadingGuard();
-	const isManualProjectPathDialogOpen = manualProjectPathPhase !== "closed";
+	const beginProjectIntent = useCallback(() => {
+		setPendingGit(null);
+		return ++projectIntent.current;
+	}, []);
 
 	const {
 		currentProjectId,
@@ -150,19 +161,21 @@ export function useProjectNavigation({
 
 	const startProjectSwitch = useCallback(
 		(projectId: string | null, kind: ProjectSwitch["kind"] = "workspace") => {
+			beginProjectIntent();
 			onProjectSwitchStart(projectId);
 			setProjectSwitch({ projectId, kind });
 			setRequestedProjectId(projectId);
 		},
-		[onProjectSwitchStart],
+		[beginProjectIntent, onProjectSwitchStart],
 	);
 
 	const handleSelectProject = useCallback(
 		(projectId: string) => {
-			// Reselecting the requested project is still an explicit cancellation.
 			cancelTaskNavigation?.();
-			if (projectId && projectId !== navigationCurrentProjectId) startProjectSwitch(projectId);
-			else if (
+			if (projectId && projectId !== navigationCurrentProjectId) return startProjectSwitch(projectId);
+			// Reselecting the requested project is still an explicit cancellation.
+			beginProjectIntent();
+			if (
 				isProjectSwitching &&
 				projectSwitch &&
 				projectSwitch.kind !== "workspace" &&
@@ -173,7 +186,14 @@ export function useProjectNavigation({
 				setProjectSwitch({ projectId, kind: "workspace" });
 			}
 		},
-		[cancelTaskNavigation, isProjectSwitching, navigationCurrentProjectId, projectSwitch, startProjectSwitch],
+		[
+			beginProjectIntent,
+			cancelTaskNavigation,
+			isProjectSwitching,
+			navigationCurrentProjectId,
+			projectSwitch,
+			startProjectSwitch,
+		],
 	);
 
 	const loadTaskDestinationProject = useCallback(
@@ -214,48 +234,63 @@ export function useProjectNavigation({
 		: undefined;
 
 	const addProjectByPath = useCallback(
-		async (path: string, initializeGit = false, folderOnly?: boolean, canNavigate?: () => boolean) => {
+		async (registration: ProjectRegistration, confirmation?: { folderOnly: boolean }): Promise<boolean> => {
+			// Confirming Git initialization continues the original open, not a new intent.
+			const { path, intent, groupId, canNavigate } = registration;
+			const isCurrent = () => {
+				if (intent !== projectIntent.current) return false;
+				if (!canNavigate || canNavigate()) return true;
+				beginProjectIntent();
+				return false;
+			};
+			if (!isCurrent()) return false;
 			const trpcClient = getRuntimeTrpcClient(currentProjectId);
-			const added = await trpcClient.projects.add.mutate({
-				path,
-				initializeGit,
-				folderOnly,
-				groupId: addToGroupRef.current,
-			});
+			let added: RuntimeProjectAddResponse;
+			try {
+				added = await trpcClient.projects.add.mutate({
+					path,
+					initializeGit: confirmation?.folderOnly === false,
+					folderOnly: confirmation?.folderOnly,
+					groupId,
+				});
+			} catch (error) {
+				if (isCurrent()) throw error;
+				return false;
+			}
+			// Registration is authoritative; only the latest intent owns its UI effects.
+			if (!isCurrent()) return false;
 			if (!added.ok || !added.project) {
 				if (added.requiresGitInitialization) {
-					setPendingGitInitializationPath(path);
-					return;
+					setPendingGit(registration);
+					return true;
 				}
 				throw new Error(added.error ?? "Could not add project.");
 			}
-			setPendingGitInitializationPath(null);
-			if (canNavigate && !canNavigate()) return;
 			setPendingAddedProjectId(added.project.id);
 			handleSelectProject(added.project.id);
+			return true;
 		},
-		[currentProjectId, handleSelectProject],
+		[beginProjectIntent, currentProjectId, handleSelectProject],
 	);
 
 	const handleOpenProjectByPath = useCallback(
 		async (path: string, canNavigate: () => boolean) => {
-			if (!canNavigate()) return;
-			addToGroupRef.current = undefined;
 			try {
-				await addProjectByPath(path, false, undefined, canNavigate);
+				await addProjectByPath({ path, intent: beginProjectIntent(), canNavigate });
 			} catch (error) {
 				notifyError(toErrorMessage(error));
 			}
 		},
-		[addProjectByPath],
+		[addProjectByPath, beginProjectIntent],
 	);
 
 	const handleAddProject = useCallback(
 		async (groupId?: string) => {
-			addToGroupRef.current = groupId;
+			const intent = beginProjectIntent();
 			try {
 				const trpcClient = getRuntimeTrpcClient(currentProjectId);
 				const picked = await trpcClient.projects.pickDirectory.mutate();
+				if (intent !== projectIntent.current) return;
 				const decision = resolveProjectDirectoryPickerDecision(picked);
 				if (decision.kind === "cancelled") {
 					return;
@@ -271,11 +306,12 @@ export function useProjectNavigation({
 						message: "Directory picker unavailable on this runtime. Enter the project path manually.",
 						timeout: 5000,
 					});
-					setManualProjectPathPhase("editing");
+					setManualProject({ groupId });
 					return;
 				}
-				await addProjectByPath(decision.path);
+				await addProjectByPath({ path: decision.path, intent, groupId });
 			} catch (error) {
+				if (intent !== projectIntent.current) return;
 				const message = toErrorMessage(error);
 				showAppToast({
 					intent: "danger",
@@ -285,19 +321,23 @@ export function useProjectNavigation({
 				});
 			}
 		},
-		[addProjectByPath, currentProjectId],
+		[addProjectByPath, beginProjectIntent, currentProjectId],
 	);
 
 	const handleConfirmManualProjectPath = useCallback(
 		async (path: string) => {
 			const normalizedPath = path.trim();
-			if (!normalizedPath || manualProjectPathPhase !== "editing") {
+			if (!normalizedPath || !manualProject) {
 				return;
 			}
 			await runManualProjectAdd(async () => {
 				try {
-					await addProjectByPath(normalizedPath);
-					setManualProjectPathPhase("closed");
+					const applied = await addProjectByPath({
+						path: normalizedPath,
+						intent: beginProjectIntent(),
+						groupId: manualProject.groupId,
+					});
+					if (applied) setManualProject((current) => (current === manualProject ? null : current));
 				} catch (error) {
 					showAppToast({
 						intent: "danger",
@@ -308,24 +348,22 @@ export function useProjectNavigation({
 				}
 			});
 		},
-		[addProjectByPath, manualProjectPathPhase, runManualProjectAdd],
+		[addProjectByPath, beginProjectIntent, manualProject, runManualProjectAdd],
 	);
 
 	const handleCancelManualProjectPath = useCallback(() => {
 		if (isAddingManualProject) {
 			return;
 		}
-		setManualProjectPathPhase("closed");
+		setManualProject(null);
 	}, [isAddingManualProject]);
 
 	const handleConfirmInitializeGitProject = useCallback(
 		async (folderOnly = false) => {
-			if (!pendingGitInitializationPath || isInitializingGitProject) {
-				return;
-			}
-			setIsInitializingGitProject(true);
+			if (!pendingGit || isInitializingGitProject || pendingGit.intent !== projectIntent.current) return;
+			setInitializingGit(pendingGit);
 			try {
-				await addProjectByPath(pendingGitInitializationPath, !folderOnly, folderOnly);
+				await addProjectByPath(pendingGit, { folderOnly });
 			} catch (error) {
 				const message = toErrorMessage(error);
 				showAppToast({
@@ -335,18 +373,15 @@ export function useProjectNavigation({
 					timeout: 7000,
 				});
 			} finally {
-				setIsInitializingGitProject(false);
+				setInitializingGit((current) => (current === pendingGit ? null : current));
 			}
 		},
-		[addProjectByPath, isInitializingGitProject, pendingGitInitializationPath],
+		[addProjectByPath, isInitializingGitProject, pendingGit],
 	);
 
 	const handleCancelInitializeGitProject = useCallback(() => {
-		if (isInitializingGitProject) {
-			return;
-		}
-		setPendingGitInitializationPath(null);
-	}, [isInitializingGitProject]);
+		if (!isInitializingGitProject && pendingGit?.intent === projectIntent.current) beginProjectIntent();
+	}, [beginProjectIntent, isInitializingGitProject, pendingGit]);
 
 	const handleRemoveProject = useCallback(
 		async (projectId: string): Promise<boolean> => {
@@ -419,18 +454,18 @@ export function useProjectNavigation({
 
 	const resetProjectNavigationState = useCallback(() => {
 		setRemovingProjectId(null);
-		setPendingGitInitializationPath(null);
-		setIsInitializingGitProject(false);
-		setManualProjectPathPhase("closed");
+		setPendingGit(null);
+		setInitializingGit(null);
+		setManualProject(null);
 	}, []);
 
 	return {
 		requestedProjectId,
 		navigationCurrentProjectId,
 		removingProjectId,
-		pendingGitInitializationPath,
+		pendingGitInitializationPath: pendingGit?.path ?? null,
 		isInitializingGitProject,
-		isManualProjectPathDialogOpen,
+		isManualProjectPathDialogOpen: manualProject !== null,
 		isAddingManualProject,
 		currentProjectId,
 		projects,
@@ -452,6 +487,7 @@ export function useProjectNavigation({
 		hasNoProjects,
 		isProjectSwitching,
 		projectSwitch,
+		cancelPendingProjectOpen: beginProjectIntent,
 		handleSelectProject,
 		loadTaskDestinationProject,
 		returnFromTaskDestinationProject,

@@ -261,6 +261,8 @@ async function launchDesktop(
 	const launchRequests = new DesktopLaunchRequests(
 		launchIdentity,
 		(projectPath) => {
+			// A Markdown-only window may have deferred board startup during its quit prompt.
+			if (!quitRequestPending && !shutdownConfirmed) showInitialBoard?.();
 			const runtime = selection.get();
 			const availability = commands?.availability();
 			if (connectedProduct() && availability?.runtimeConnected && availability.projectLaunchReady === undefined)
@@ -484,6 +486,7 @@ async function launchDesktop(
 			commands?.releasePreflight();
 			reloading = false;
 			rebuildMenu();
+			launchRequests.deliver();
 		}
 	};
 	const evidence = (value: RuntimeSupervisorEvidence): void => {
@@ -778,6 +781,7 @@ async function launchDesktop(
 			retainStoppedBoard();
 			refreshing = false;
 			rebuildMenu();
+			launchRequests.deliver();
 		}
 	};
 	const requestQuit = async (): Promise<boolean> => {
@@ -816,6 +820,7 @@ async function launchDesktop(
 				coordinator.cancelNormalQuit();
 				markdownWindows?.cancelQuit();
 				rebuildMenu();
+				launchRequests.deliver();
 			}
 		}
 	};
@@ -828,20 +833,15 @@ async function launchDesktop(
 		if (Object.keys(envelope).length !== 1 || (!launchIdentity?.installId && envelope.quarterdeckLaunch == null))
 			return;
 		void (async () => {
-			let refusal = desktopLaunchRefusal(envelope.quarterdeckLaunch, launchIdentity);
-			if (!refusal) {
-				try {
-					const request = await validateDesktopLaunchRequest(envelope.quarterdeckLaunch, launch.lab);
-					if (launchIdentity?.installId) {
-						if (!(await checkInstallationForRuntimeWork()) || stopping || shutdownConfirmed) return;
-						restoreWindow();
-					}
-					refusal = launchRequests.accept(request);
-				} catch {
-					refusal =
-						"The requested project or state home is unavailable. Run quarterdeck --desktop from its repository again.";
-				}
-			}
+			const refusal = await launchRequests.acceptSecondInstance(
+				envelope.quarterdeckLaunch,
+				async (request) => {
+					await validateDesktopLaunchRequest(request, launch.lab);
+					if (!launchIdentity?.installId) return true;
+					return (await checkInstallationForRuntimeWork()) && !stopping && !shutdownConfirmed;
+				},
+				launchIdentity?.installId ? restoreWindow : undefined,
+			);
 			if (refusal)
 				await dialogs.message({
 					type: "warning",
@@ -1157,6 +1157,7 @@ async function launchDesktop(
 	});
 	updates = updateController;
 	updateController.subscribe(() => rebuildMenu());
+	updateController.subscribeToIdle(() => launchRequests.deliver());
 	const disposeUpdateIpc = installDesktopUpdateIpc({
 		ipc: ipcMain,
 		getRenderer: () => renderer,

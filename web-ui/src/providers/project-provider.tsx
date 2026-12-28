@@ -35,6 +35,7 @@ export interface ProjectNavigationContextValue {
 	isProjectSwitching: UseProjectNavigationResult["isProjectSwitching"];
 	isReturningToTaskSource: boolean;
 	projectSwitch: UseProjectNavigationResult["projectSwitch"];
+	cancelPendingProjectOpen: UseProjectNavigationResult["cancelPendingProjectOpen"];
 	handleSelectProject: UseProjectNavigationResult["handleSelectProject"];
 	loadTaskDestinationProject: UseProjectNavigationResult["loadTaskDestinationProject"];
 	returnFromTaskDestinationProject: UseProjectNavigationResult["returnFromTaskDestinationProject"];
@@ -197,6 +198,7 @@ export function ProjectProvider({
 		hasNoProjects,
 		isProjectSwitching,
 		projectSwitch,
+		cancelPendingProjectOpen,
 		handleSelectProject,
 		loadTaskDestinationProject,
 		returnFromTaskDestinationProject,
@@ -292,6 +294,7 @@ export function ProjectProvider({
 
 	const navigationValue = useMemo<ProjectNavigationContextValue>(
 		() => ({
+			cancelPendingProjectOpen,
 			loadTaskDestinationProject,
 			returnFromTaskDestinationProject,
 			isReturningToTaskSource,
@@ -324,6 +327,7 @@ export function ProjectProvider({
 		}),
 		[
 			projectSwitch,
+			cancelPendingProjectOpen,
 			loadTaskDestinationProject,
 			returnFromTaskDestinationProject,
 			isReturningToTaskSource,

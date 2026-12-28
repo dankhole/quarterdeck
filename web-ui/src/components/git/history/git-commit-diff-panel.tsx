@@ -21,16 +21,40 @@ import { ReviewDocumentDiff } from "@/components/editor/review-document-diff";
 import { FileTreePanel } from "@/components/git/panels/file-tree-panel";
 import { truncatePathMiddle } from "@/components/shared/diff-renderer";
 import { Button } from "@/components/ui/button";
-import { createReviewDocument, type ReviewScope } from "@/hooks/git/review-document";
+import { createReviewDocument, type ReviewContent, type ReviewScope } from "@/hooks/git/review-document";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { useGitCommitDiffLayout } from "@/resize/use-git-commit-diff-layout";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 import type { RuntimeGitCommitDiffFile, RuntimeWorkdirFileChange } from "@/runtime/types";
+import type { UseFileDiffContentResult } from "@/runtime/use-file-diff-content";
 import { isBinaryFilePath } from "@/utils/is-binary-file-path";
 
 export type GitCommitDiffSource =
 	| { type: "commit"; files: RuntimeGitCommitDiffFile[] }
-	| { type: "working-copy"; files: RuntimeWorkdirFileChange[] };
+	| { type: "working-copy"; files: RuntimeWorkdirFileChange[]; generatedAt: number };
+
+function getReviewContent(
+	file: RuntimeGitCommitDiffFile | RuntimeWorkdirFileChange,
+	isBinary: boolean,
+	selectedDiff?: UseFileDiffContentResult,
+): ReviewContent {
+	if (isBinary || ("patch" in file && /^(Binary files |GIT binary patch)/m.test(file.patch))) {
+		return { kind: "binary" };
+	}
+	if ("patch" in file) return { kind: "patch", patch: file.patch };
+	if (selectedDiff?.isLoading) return { kind: "loading" };
+	if (selectedDiff?.isError) return { kind: "unavailable", message: "Could not load diff." };
+	const { oldText, newText } = selectedDiff ?? file;
+	if (!selectedDiff && oldText == null && newText == null) {
+		return { kind: "unavailable", message: "Select this file to load its diff." };
+	}
+	// Only new files lack a base by design; only deletions lack a working-tree side.
+	const isNew = file.status === "added" || file.status === "untracked";
+	if ((!isNew && oldText == null) || (file.status !== "deleted" && newText == null)) {
+		return { kind: "unavailable" };
+	}
+	return { kind: "text", oldText, newText: newText ?? "" };
+}
 
 function getSectionTopWithinScrollContainer(container: HTMLElement, section: HTMLElement): number {
 	const containerRect = container.getBoundingClientRect();
@@ -55,6 +79,7 @@ function toWorkdirFileChangeFormat(source: GitCommitDiffSource): RuntimeWorkdirF
 
 export function GitCommitDiffPanel({
 	diffSource,
+	workingCopyDiff,
 	reviewScope,
 	isLoading,
 	errorMessage,
@@ -63,6 +88,7 @@ export function GitCommitDiffPanel({
 	renderHeader,
 }: {
 	diffSource: GitCommitDiffSource | null;
+	workingCopyDiff?: UseFileDiffContentResult;
 	reviewScope: ReviewScope;
 	isLoading: boolean;
 	errorMessage?: string | null;
@@ -195,6 +221,15 @@ export function GitCommitDiffPanel({
 		scrollSyncSelectionRef.current = null;
 		scrollToPath(selectedPath);
 	}, [scrollToPath, selectedPath]);
+
+	function selectFile(path: string) {
+		if (diffSource?.type === "working-copy") {
+			scrollSyncSelectionRef.current = null;
+			setExpandedPaths((current) => (current[path] === false ? { ...current, [path]: true } : current));
+			if (path === selectedPath) scrollToPath(path);
+		}
+		onSelectPath(path);
+	}
 
 	if (!diffSource && !isLoading) {
 		return (
@@ -337,6 +372,8 @@ export function GitCommitDiffPanel({
 						const additions = file.additions ?? 0;
 						const deletions = file.deletions ?? 0;
 						const isBinaryFile = isBinaryFilePath(path);
+						const selectedDiff = selectedPath === path ? workingCopyDiff : undefined;
+						const canLoad = diffSource?.type === "working-copy" && selectedPath !== path && !isBinaryFile;
 
 						return (
 							<section
@@ -351,7 +388,12 @@ export function GitCommitDiffPanel({
 									className="kb-diff-file-header flex h-9 w-full cursor-pointer items-center gap-2 rounded-t-lg border border-border bg-diff-header px-2.5 text-left font-mono text-[12.5px]! text-text-primary hover:bg-surface-3 active:bg-surface-4 aria-[expanded=false]:rounded-lg! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 									aria-expanded={isExpanded}
 									aria-current={selectedPath === path ? "true" : undefined}
+									aria-label={canLoad ? `Load diff for ${path}` : undefined}
 									onClick={() => {
+										if (canLoad) {
+											selectFile(path);
+											return;
+										}
 										const container = scrollContainerRef.current;
 										const sectionEl = sectionElementsRef.current[path];
 										const previousTop = sectionEl?.getBoundingClientRect().top ?? null;
@@ -391,14 +433,7 @@ export function GitCommitDiffPanel({
 												document={createReviewDocument(
 													reviewScope,
 													file,
-													isBinaryFile ||
-														("patch" in file && /^(Binary files |GIT binary patch)/m.test(file.patch))
-														? { kind: "binary" }
-														: "patch" in file
-															? { kind: "patch", patch: file.patch }
-															: file.oldText == null && file.newText == null
-																? { kind: "loading" }
-																: { kind: "text", oldText: file.oldText, newText: file.newText ?? "" },
+													getReviewContent(file, isBinaryFile, selectedDiff),
 												)}
 											/>
 										</div>
@@ -426,7 +461,7 @@ export function GitCommitDiffPanel({
 				<FileTreePanel
 					projectFiles={projectFilesForTree}
 					selectedPath={selectedPath}
-					onSelectPath={onSelectPath}
+					onSelectPath={selectFile}
 					panelFlex="1 1 0"
 				/>
 			</div>

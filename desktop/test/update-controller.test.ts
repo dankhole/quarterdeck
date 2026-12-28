@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { DesktopInstallation } from "../../src/desktop-install/index.js";
 import { DesktopUpdateCheckError } from "../../src/desktop-update/check.js";
 import type { DesktopQuitPreflightResponse } from "../../src/shared/desktop-bridge-contract.js";
+import { DesktopLaunchRequests } from "../src/desktop-launch-requests.js";
 import { NpmUpdatePreparationError } from "../src/npm-update-runner.js";
 import { DesktopQuitCoordinator, type DesktopQuitOptions } from "../src/quit-coordinator.js";
 import { DesktopUpdateController, type DesktopUpdateControllerOptions } from "../src/update-controller.js";
@@ -143,6 +144,37 @@ describe("native npm update controller", () => {
 		expect(observed).toHaveBeenCalledTimes(2);
 	});
 
+	it.each([true, false])("retries a launch after dismissal (renderer ready: %s)", async (initiallyReady) => {
+		let ready = initiallyReady;
+		const choice = deferred<number>();
+		const { controller } = fixture({ dialogs: { message: () => choice.promise } });
+		const { appPath, version, arch, buildId, appAsarSha256 } = installation();
+		const identity = { appPath, version, arch, buildId, appAsarSha256, stateHome: "/synthetic/state" };
+		const send = vi.fn();
+		const launches = new DesktopLaunchRequests(identity, (path) => {
+			if (controller.isBusy() || !ready) return false;
+			send(path);
+			return true;
+		});
+		const retry = vi.fn(() => launches.deliver());
+		controller.subscribeToIdle(retry);
+		controller.start();
+		await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe("available"));
+		const details = controller.request("details");
+		for (const projectPath of ["/synthetic/first", "/synthetic/latest"]) {
+			expect(launches.accept({ ...identity, schemaVersion: 1, projectPath })).toBeNull();
+		}
+		expect(send).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+		choice.resolve(0);
+		await details;
+		expect(retry).toHaveBeenCalledOnce();
+		expect(send).toHaveBeenCalledTimes(ready ? 1 : 0);
+		ready = true;
+		launches.deliver();
+		expect(send).toHaveBeenCalledExactlyOnceWith("/synthetic/latest");
+	});
+
 	it("deduplicates an explicit check against startup and presents its result once", async () => {
 		const pending = deferred<{ channel: "latest"; availableVersion: null }>();
 		const { controller, options } = fixture({ check: vi.fn(() => pending.promise) });
@@ -265,6 +297,8 @@ describe("native npm update controller", () => {
 		const { controller, options, runner, events } = fixture({ dialogs: { message: vi.fn(() => answer.promise) } });
 		controller.start();
 		await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe("available"));
+		const idle = vi.fn();
+		controller.subscribeToIdle(idle);
 		const first = controller.request("details");
 		expect(controller.isBusy()).toBe(true);
 		const second = controller.request("details");
@@ -281,6 +315,7 @@ describe("native npm update controller", () => {
 			environment: { PATH: "/synthetic/external/bin" },
 		});
 		expect(events).toEqual(["ready", "quit-preflight", "authorize", "commit", "app-quit"]);
+		expect(idle).not.toHaveBeenCalled();
 		expect(runner.cancel).not.toHaveBeenCalled();
 		controller.dispose();
 		expect(runner.cancel).not.toHaveBeenCalled();

@@ -87,6 +87,7 @@ export function useAppTaskNavigation({
 
 	const isDesktopTransitionFrozen = useDesktopApp({
 		openProjectByPath: projectNavigation.handleOpenProjectByPath,
+		cancelPendingProjectOpen: projectNavigation.cancelPendingProjectOpen,
 		handlers: {
 			settings: dialog.handleOpenSettings,
 			diagnostics: dialog.diagnostics.openPanel,
@@ -143,6 +144,7 @@ export function useAppTaskNavigation({
 		isCurrentProjectUnavailable: projectNavigation.currentProjectAvailability?.status === "unavailable",
 		isProjectSwitching: projectNavigation.isProjectSwitching,
 		board,
+		onAccepted: projectNavigation.cancelPendingProjectOpen,
 		loadTaskProject: projectNavigation.loadTaskDestinationProject,
 		openBoard: () => handleMainViewChange("board"),
 		commitTaskDestination: (destination, request) => {

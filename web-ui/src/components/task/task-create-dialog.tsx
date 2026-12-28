@@ -1,7 +1,7 @@
 import * as RadixSwitch from "@radix-ui/react-switch";
 import { AlertTriangle, GitBranch, PencilLine, Play, Sparkles } from "lucide-react";
 import type { Dispatch, ReactElement, SetStateAction } from "react";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { BranchSelectOption } from "@/components/git/branch-select-dropdown";
 import { BranchSelectDropdown } from "@/components/git/branch-select-dropdown";
@@ -171,24 +171,18 @@ export function TaskCreateDialog({
 	const labelClass = classic ? CLASSIC_FIELD_LABEL : "kb-floating-label";
 	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-4";
 	const headingClass = classic ? "kb-meta-text text-[11.5px] font-emphasis uppercase tracking-[0.04em]" : "sr-only";
+	const [imageReadsPending, setImageReadsPending] = useState(false);
 	const canStart =
-		!!prompt.trim() && !submissionDisabled && !submitting && !((useWorktree || requireExplicitBaseRef) && !branchRef);
+		!!prompt.trim() &&
+		!imageReadsPending &&
+		!submissionDisabled &&
+		!submitting &&
+		!((useWorktree || requireExplicitBaseRef) && !branchRef);
 	const baseRefId = useId();
 	const agentHeadingId = useId();
 	const workspaceHeadingId = useId();
 	const branchNameId = useId();
 	const openerRef = useRef<HTMLElement | null>(null);
-	const submittingRef = useRef(submitting);
-	useLayoutEffect(() => {
-		submittingRef.current = submitting;
-	}, [submitting]);
-	const handleComposerImagesChange = useCallback(
-		(nextImages: TaskImage[]) => {
-			// Attachment reads may finish after submission has begun.
-			if (!submittingRef.current) onImagesChange(nextImages);
-		},
-		[onImagesChange],
-	);
 	const [dropdownPortalContainer, setDropdownPortalContainer] = useState<HTMLDivElement | null>(null);
 	const {
 		createMore,
@@ -284,9 +278,10 @@ export function TaskCreateDialog({
 								value={prompt}
 								onValueChange={onPromptChange}
 								images={images}
-								onImagesChange={handleComposerImagesChange}
+								onImagesChange={onImagesChange}
+								onImageReadsPendingChange={setImageReadsPending}
 								disabled={submitting}
-								enabled={!submitting}
+								enabled={open && !submitting}
 								onSubmit={() => handleRunSingleStartAction("start")}
 								placeholder="Describe the task..."
 								floatingLabel={classic ? undefined : "Instructions"}

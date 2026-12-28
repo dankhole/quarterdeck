@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notifyError } from "@/components/app-toaster";
 import {
 	clearCachedFileEditorTabs,
 	getCachedFileEditorTabs,
@@ -14,8 +15,11 @@ import { type UseProjectNavigationResult, useProjectNavigation } from "./use-pro
 
 const remove = vi.hoisted(() => vi.fn());
 const add = vi.hoisted(() => vi.fn());
+const pickDirectory = vi.hoisted(() => vi.fn());
 vi.mock("@/runtime/trpc-client", () => ({
-	getRuntimeTrpcClient: () => ({ projects: { remove: { mutate: remove }, add: { mutate: add } } }),
+	getRuntimeTrpcClient: () => ({
+		projects: { remove: { mutate: remove }, add: { mutate: add }, pickDirectory: { mutate: pickDirectory } },
+	}),
 }));
 vi.mock("@/components/app-toaster", () => ({ notifyError: vi.fn(), showAppToast: vi.fn() }));
 vi.mock("@/runtime/use-runtime-state-stream", () => ({
@@ -179,6 +183,176 @@ describe("project navigation intent", () => {
 			await act(async () => root.unmount());
 			window.history.replaceState({}, "", previousUrl);
 		}
+	});
+});
+
+describe("pending project registration", () => {
+	let navigation: UseProjectNavigationResult;
+	const switchProject = vi.fn();
+	const cancelTaskNavigation = vi.fn();
+	beforeEach(() => {
+		const root = createRoot(document.createElement("div"));
+		function Harness() {
+			navigation = useProjectNavigation({ onProjectSwitchStart: switchProject, cancelTaskNavigation });
+			return null;
+		}
+		act(() => root.render(<Harness />));
+		return () => {
+			act(() => root.unmount());
+		};
+	});
+
+	function deferAdd(response: unknown, start: () => Promise<void>) {
+		let resolve!: () => void;
+		const pending = new Promise<void>((done) => {
+			resolve = done;
+		});
+		add.mockImplementationOnce(async () => {
+			await pending;
+			if (response instanceof Error) throw response;
+			return response;
+		});
+		let done!: Promise<void>;
+		act(() => {
+			done = start();
+		});
+		return () =>
+			act(async () => {
+				resolve();
+				await done;
+			});
+	}
+
+	function register(path: string, response: unknown) {
+		return deferAdd(response, () => navigation.handleOpenProjectByPath(path, () => true));
+	}
+
+	async function promptForGit(canNavigate = () => true) {
+		add.mockResolvedValueOnce({ ok: false, requiresGitInitialization: true });
+		await act(async () => navigation.handleOpenProjectByPath("/tmp/git", canNavigate));
+		expect(navigation.pendingGitInitializationPath).toBe("/tmp/git");
+	}
+
+	it("abandons a Git prompt if the original launch is unsafe at confirmation", async () => {
+		const guard = vi.fn(() => true);
+		await promptForGit(guard);
+		guard.mockReturnValue(false);
+		await act(async () => navigation.handleConfirmInitializeGitProject());
+		expect(navigation.pendingGitInitializationPath).toBeNull();
+		expect(add).toHaveBeenCalledOnce();
+		expect(switchProject).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])("rechecks the original launch after confirmation (folder only: %s)", async (folderOnly) => {
+		const guard = vi.fn(() => true);
+		await promptForGit(guard);
+		const complete = deferAdd({ ok: true, project: { id: "git" } }, () =>
+			navigation.handleConfirmInitializeGitProject(folderOnly),
+		);
+		expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ initializeGit: !folderOnly, folderOnly }));
+		guard.mockReturnValue(false);
+		await complete();
+		expect(navigation.pendingGitInitializationPath).toBeNull();
+		expect(switchProject).not.toHaveBeenCalled();
+	});
+
+	it("cannot revive a superseded prompt or let its confirmation displace a newer launch", async () => {
+		await promptForGit();
+		const staleConfirm = navigation.handleConfirmInitializeGitProject;
+		const newer = register("/tmp/newer", { ok: true, project: { id: "newer" } });
+		expect(navigation.pendingGitInitializationPath).toBeNull();
+		await act(async () => staleConfirm());
+		expect(add).toHaveBeenCalledTimes(2);
+		await newer();
+		expect(switchProject).toHaveBeenCalledExactlyOnceWith("newer");
+	});
+
+	it("cancels in-flight confirmation without reviving its prompt when a task opens", async () => {
+		await promptForGit();
+		const complete = deferAdd({ ok: true, project: { id: "git" } }, () =>
+			navigation.handleConfirmInitializeGitProject(),
+		);
+		act(() => navigation.cancelPendingProjectOpen());
+		expect(navigation.pendingGitInitializationPath).toBeNull();
+		await complete();
+		expect(switchProject).not.toHaveBeenCalled();
+	});
+
+	it("keeps the manual path dialog and group when a stale registration finishes", async () => {
+		pickDirectory.mockResolvedValueOnce({ ok: false, reason: "native_ui_unavailable" });
+		await act(async () => navigation.handleAddProject("group"));
+		const complete = deferAdd({ ok: true, project: { id: "manual" } }, () =>
+			navigation.handleConfirmManualProjectPath("/tmp/manual"),
+		);
+		const newer = register("/tmp/newer", { ok: false, error: "refused" });
+		await complete();
+		await newer();
+		expect(navigation.isManualProjectPathDialogOpen).toBe(true);
+		expect(switchProject).not.toHaveBeenCalled();
+		add.mockResolvedValueOnce({ ok: true, project: { id: "manual" } });
+		await act(async () => navigation.handleConfirmManualProjectPath("/tmp/manual"));
+		expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ groupId: "group" }));
+		expect(navigation.isManualProjectPathDialogOpen).toBe(false);
+		expect(switchProject).toHaveBeenCalledExactlyOnceWith("manual");
+	});
+
+	it.each([true, false])("only navigates to the last launch (older resolves first: %s)", async (olderFirst) => {
+		const older = register("/tmp/older", { ok: true, project: { id: "older" } });
+		const newer = register("/tmp/newer", { ok: true, project: { id: "newer" } });
+		if (olderFirst) {
+			await older();
+			expect(switchProject).not.toHaveBeenCalled();
+		}
+		await newer();
+		if (!olderFirst) await older();
+		expect(switchProject).toHaveBeenCalledExactlyOnceWith("newer");
+		expect(cancelTaskNavigation).toHaveBeenCalledOnce();
+		expect(navigation.navigationCurrentProjectId).toBe("newer");
+	});
+
+	it("does not let a delayed directory picker supersede a newer launch", async () => {
+		pickDirectory.mockResolvedValueOnce({ ok: true, path: "/tmp/picked" });
+		const picked = navigation.handleAddProject("group");
+		const newer = register("/tmp/newer", { ok: true, project: { id: "newer" } });
+		await picked;
+		await newer();
+		expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "/tmp/newer", groupId: undefined }));
+		expect(switchProject).toHaveBeenCalledExactlyOnceWith("newer");
+	});
+
+	it.each(["p1", "p2"])("respects an explicit selection of %s, including reselection", async (projectId) => {
+		const complete = register("/tmp/older", { ok: true, project: { id: "older" } });
+		act(() => navigation.handleSelectProject(projectId));
+		await complete();
+		expect(cancelTaskNavigation).toHaveBeenCalledOnce();
+		expect(navigation.navigationCurrentProjectId).toBe(projectId);
+	});
+
+	it("ignores a Git prompt and an error that resolve while the latest launch is pending", async () => {
+		const prompt = register("/tmp/prompt", { ok: false, requiresGitInitialization: true });
+		const failure = register("/tmp/failure", new Error("superseded"));
+		const current = register("/tmp/current", new Error("current"));
+		await prompt();
+		await failure();
+		expect(navigation.pendingGitInitializationPath).toBeNull();
+		expect(notifyError).not.toHaveBeenCalled();
+		await current();
+		expect(notifyError).toHaveBeenCalledExactlyOnceWith("current");
+	});
+
+	it.each([
+		{ ok: true, project: { id: "older" } },
+		{ ok: false, requiresGitInitialization: true },
+		{ ok: false, error: "refused" },
+		new Error("transport"),
+	])("does not replace the newer Git prompt or report stale errors (%j)", async (response) => {
+		const older = register("/tmp/older", response);
+		const newer = register("/tmp/newer", { ok: false, requiresGitInitialization: true });
+		await newer();
+		await older();
+		expect(navigation.pendingGitInitializationPath).toBe("/tmp/newer");
+		expect(notifyError).not.toHaveBeenCalled();
+		expect(switchProject).not.toHaveBeenCalled();
 	});
 });
 
