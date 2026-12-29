@@ -2,16 +2,16 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskCreateDialog } from "@/components/task/task-create-dialog";
-import { createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
+import { createTestAgentDef, createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
 import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
 import * as importService from "./background-task-creation";
 import { useTaskCreationDestination } from "./use-task-creation-destination";
 
 const f = vi.hoisted(() => ({
 	projects: [
-		{ id: "here", name: "Here" },
-		{ id: "there", name: "There" },
-		{ id: "folder", name: "Folder" },
+		{ id: "here", name: "Here", path: "/here" },
+		{ id: "there", name: "There", path: "/there" },
+		{ id: "folder", name: "Folder", path: "/folder" },
 	],
 	editor: {
 		isInlineTaskCreateOpen: true,
@@ -44,9 +44,20 @@ vi.mock("./background-task-creation", async (load) => ({
 const submit = vi.mocked(importService.submitBackgroundTaskCreation);
 function state(folderOnly = false) {
 	return createTestProjectStateResponse({
+		repoPath: folderOnly ? "/folder" : "/there",
 		revision: 37,
 		git: { folderOnly, currentBranch: "work", defaultBranch: "trunk", branches: ["work", "trunk"] },
 	});
+}
+
+function deferRead() {
+	let finish!: (next: ReturnType<typeof state>) => void;
+	f.read.mockReturnValueOnce(
+		new Promise<ReturnType<typeof state>>((resolve) => {
+			finish = resolve;
+		}),
+	);
+	return finish;
 }
 
 describe("New task destination", () => {
@@ -74,20 +85,20 @@ describe("New task destination", () => {
 	});
 	afterEach(() => {
 		act(() => root.unmount());
+		vi.useRealTimers();
 		vi.unstubAllGlobals();
 	});
 
 	it("does not override current-board creation, and drops stale project loads without moving the draft", async () => {
 		expect(props.onCreateAndStart).toBeUndefined();
 		expect(f.read).not.toHaveBeenCalled();
-		let finish!: (next: ReturnType<typeof state>) => void;
-		f.read.mockReturnValueOnce(
-			new Promise<ReturnType<typeof state>>((resolve) => {
-				finish = resolve;
-			}),
-		);
+		vi.useFakeTimers();
+		const finish = deferRead();
 		await select("there");
 		expect(props.submissionDisabled).toBe(true);
+		expect(props.projectPicker?.status).toBeUndefined();
+		act(() => vi.advanceTimersByTime(300));
+		expect(props.projectPicker?.status).toBe("Loading project settings…");
 		await select("folder");
 		await act(async () => finish(state()));
 		expect(props).toMatchObject({
@@ -114,6 +125,114 @@ describe("New task destination", () => {
 		expect(props.projectId).toBe("folder");
 		await select("here");
 		expect(props.onCreateAndStart).toBeUndefined();
+	});
+
+	it("restores only the destination's picker settings and silently revalidates before Start", async () => {
+		vi.useFakeTimers();
+		await select("there");
+		await select("folder");
+		const finish = deferRead();
+		f.config.mockResolvedValueOnce(
+			createTestRuntimeConfigResponse({
+				defaultBaseRef: "work",
+				defaultUseWorktree: false,
+				agents: [createTestAgentDef("pi")],
+			}),
+		);
+		await select("there");
+		act(() => vi.advanceTimersByTime(500));
+		expect(props.projectPicker?.status).toBeUndefined();
+		expect(props).toMatchObject({
+			agentId: "codex",
+			branchRef: "trunk",
+			useWorktree: true,
+			submissionDisabled: true,
+		});
+		expect(props.onSetDefaultBaseRef).toBeUndefined();
+		await act(async () => {
+			await props.onCreateAndStart!();
+		});
+		expect(f.flush).not.toHaveBeenCalled();
+		expect(submit).not.toHaveBeenCalled();
+		await act(async () => finish(state()));
+		expect(props).toMatchObject({ agentId: "pi", branchRef: "work", useWorktree: false, submissionDisabled: false });
+		expect(props.projectPicker?.status).toBeUndefined();
+	});
+
+	it("ignores an earlier visit's late result even after returning to that destination", async () => {
+		const first = deferRead();
+		await select("there");
+		const signal = f.read.mock.calls[0]?.[1] as AbortSignal;
+		await select("here");
+		expect(signal.aborted).toBe(true);
+		const second = deferRead();
+		await select("there");
+		await act(async () => first(state()));
+		expect(props.submissionDisabled).toBe(true);
+		expect(props.branchOptions).toEqual([]);
+		await act(async () => second(state()));
+		expect(props.submissionDisabled).toBe(false);
+		expect(props.branchRef).toBe("trunk");
+	});
+
+	it("keeps a warm draft after failure, retries in place and rejects a removed branch", async () => {
+		await select("there");
+		await select("here");
+		f.config.mockRejectedValueOnce(new Error("offline"));
+		await select("there");
+		expect(props.branchRef).toBe("trunk");
+		expect(props.projectPicker?.error).toContain("retry");
+		expect(props.submissionDisabled).toBe(true);
+		act(() => props.onBranchRefChange!("work"));
+		act(() => props.onCodexOptionsChange!({ model: "edited" }));
+		const finish = deferRead();
+		await select("there");
+		expect(props.branchRef).toBe("work");
+		expect(props.projectPicker?.error).toBeUndefined();
+		await act(async () =>
+			finish({ ...state(), git: { currentBranch: "trunk", defaultBranch: "trunk", branches: ["trunk"] } }),
+		);
+		expect(props.codexOptions?.model).toBe("edited");
+		expect(props.projectPicker?.error).toContain("Choose a base ref");
+		expect(props.submissionDisabled).toBe(true);
+		await act(async () => {
+			await props.onCreateStartAndOpen!();
+		});
+		expect(submit).not.toHaveBeenCalled();
+		act(() => props.onBranchRefChange!("trunk"));
+		expect(props.submissionDisabled).toBe(false);
+	});
+
+	it("does not restore metadata across a relocation or accept a read for the old path", async () => {
+		await select("there");
+		const project = f.projects.find(({ id }) => id === "there")!;
+		const finish = deferRead();
+		try {
+			project.path = "/moved";
+			await render();
+			expect(props.branchOptions).toEqual([]);
+			expect(props.agentOptions).toEqual([]);
+			expect(props.submissionDisabled).toBe(true);
+			await act(async () => finish(state()));
+			expect(props.projectPicker?.error).toContain("retry");
+			expect(props.submissionDisabled).toBe(true);
+		} finally {
+			project.path = "/there";
+		}
+	});
+
+	it("never submits a branch removed between picker validation and the post-flush read", async () => {
+		await select("there");
+		act(() => props.onBranchRefChange!("work"));
+		f.read.mockResolvedValueOnce({
+			...state(),
+			git: { currentBranch: "trunk", defaultBranch: "trunk", branches: ["trunk"] },
+		});
+		await act(async () => {
+			await props.onCreateAndStart!();
+		});
+		expect(submit).not.toHaveBeenCalled();
+		expect(props.projectPicker?.error).toContain("no longer available");
 	});
 
 	it.each([false, true])("starts on the chosen project, navigating only on explicit open (%s)", async (open) => {

@@ -676,7 +676,9 @@ describe("TaskCreateDialog", () => {
 			prompt.setSelectionRange(5, 5);
 			prompt.click();
 		});
-		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+		// The pending picker must own Escape before its loading hint appears.
+		expect(document.querySelectorAll('[role="dialog"][hidden]')).toHaveLength(1);
+		expect(document.querySelectorAll('[role="dialog"]:not([hidden])')).toHaveLength(1);
 		const pressEscape = () =>
 			act(async () => {
 				prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));

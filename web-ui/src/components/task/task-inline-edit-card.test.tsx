@@ -62,7 +62,7 @@ describe("TaskInlineEditCard", () => {
 		expect(onCancel).toHaveBeenCalledTimes(2);
 	});
 
-	it("dismisses a loading file picker before Escape cancels the inline draft", async () => {
+	it("dismisses a pending file search before Escape cancels the inline draft", async () => {
 		vi.useFakeTimers();
 		const onCancel = vi.fn();
 		await act(async () =>
@@ -81,7 +81,7 @@ describe("TaskInlineEditCard", () => {
 			prompt.setSelectionRange(5, 5);
 			prompt.click();
 		});
-		expect(document.body.textContent).toContain("Loading files...");
+		expect(document.body.textContent).not.toContain("Loading files...");
 		const pressEscape = () =>
 			act(async () => {
 				prompt.dispatchEvent(

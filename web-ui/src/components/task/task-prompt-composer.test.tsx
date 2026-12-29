@@ -129,6 +129,7 @@ describe("TaskPromptComposer", () => {
 		const press = (key: string) =>
 			act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
 		await type("@first");
+		expect(document.querySelector('[role="dialog"]:not([hidden])')).toBeNull();
 		await debounceSearch();
 		expect(document.querySelector(".kb-picker-active")?.textContent).toContain("first.ts");
 		await press("ArrowDown");
@@ -140,6 +141,7 @@ describe("TaskPromptComposer", () => {
 		expect(prompt.value).toBe("@old");
 		await debounceSearch();
 		expect(searchFiles).toHaveBeenCalledTimes(2);
+		expect(document.querySelector('[role="dialog"]:not([hidden])')).toBeNull();
 		await type("@new");
 		await act(async () => resolveOld({ files: [{ path: "old.ts" }] }));
 		expect(document.body.textContent).not.toContain("old.ts");
@@ -148,6 +150,29 @@ describe("TaskPromptComposer", () => {
 		await debounceSearch();
 		await press("Enter");
 		expect(prompt.value).toBe('@"/new file.ts" ');
+	});
+
+	it("delays loading feedback for a slow mention and shows empty results only after it resolves", async () => {
+		vi.useFakeTimers();
+		let finish!: (result: { files: [] }) => void;
+		searchFiles.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		await act(async () => root.render(<TaskPromptComposer value="@file" onValueChange={vi.fn()} projectId="p" />));
+		const prompt = container.querySelector("textarea")!;
+		await act(async () => {
+			prompt.setSelectionRange(5, 5);
+			prompt.click();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(299);
+		});
+		expect(document.querySelector('[role="dialog"]:not([hidden])')).toBeNull();
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(document.querySelector('[role="dialog"]:not([hidden])')?.textContent).toContain("Loading files...");
+		await act(async () => finish({ files: [] }));
+		expect(document.body.textContent).toContain("No matching files.");
+		expect(document.body.textContent).not.toContain("Loading files...");
 	});
 
 	it.each(["Tab", "Enter"])("checks the live caret before accepting a file with %s", async (key) => {

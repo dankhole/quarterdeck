@@ -94,6 +94,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 							: null
 					}
 					searchable
+					loadingChoices={pending && models.length === 0}
 					value={modelKey}
 					options={[
 						{
@@ -141,11 +142,6 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 				<p role="status" className="kb-meta-text text-xs">
 					This model doesn’t support the saved thinking level. Pi will use a supported level unless you choose one
 					here.
-				</p>
-			) : null}
-			{pending ? (
-				<p role="status" className="kb-meta-text text-xs">
-					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
 				</p>
 			) : null}
 		</div>

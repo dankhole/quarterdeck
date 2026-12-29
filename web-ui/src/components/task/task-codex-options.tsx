@@ -12,7 +12,12 @@ interface TaskCodexOptionsProps {
 	portalContainer?: HTMLElement | null;
 }
 
-export function TaskCodexOptions({
+export function TaskCodexOptions(props: TaskCodexOptionsProps): ReactElement {
+	// useTrpcQuery retains previous results while refreshing. Reset the catalog and open menus together.
+	return <ProjectCodexOptions key={props.projectId ?? undefined} {...props} />;
+}
+
+function ProjectCodexOptions({
 	projectId,
 	value,
 	onValueChange,
@@ -27,10 +32,11 @@ export function TaskCodexOptions({
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 
 	return (
-		<div ref={setLocalPortalContainer} className="space-y-2">
+		<div ref={setLocalPortalContainer}>
 			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
+					loadingChoices={isLoading && models.length === 0}
 					availability={
 						isError || (!isLoading && data && models.length === 0)
 							? "Model choices are unavailable. You can still start with Codex default."
@@ -62,7 +68,6 @@ export function TaskCodexOptions({
 					portalContainer={resolvedPortalContainer}
 				/>
 			</div>
-			{isLoading ? <p className="kb-meta-text text-xs">Loading Codex models…</p> : null}
 		</div>
 	);
 }

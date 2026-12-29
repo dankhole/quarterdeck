@@ -97,6 +97,7 @@ Avoid broad edits to copied config mocks during feature work. Prefer the shared 
 
 ## Validation
 
+- On Windows, run routine commands and tests in the existing terminal. Do not open separate PowerShell, Command Prompt, or Windows Terminal windows. Keep noninteractive helper consoles hidden at launch; see [Windows command execution](docs/testing.md#windows-command-execution).
 - Follow `docs/testing.md` and run the smallest validation set that proves the changed invariant. Locally that means focused tests and the changed lanes' typechecks; full suites belong to CI.
 - Test fixtures that redirect `HOME` must also redirect or remove `QUARTERDECK_STATE_HOME`, which takes precedence over the home directory. Root Vitest strips inherited `QUARTERDECK_*` launcher settings and creates a temporary default `HOME`/`USERPROFILE` with global-setup cleanup; preserve that isolation so fallback paths never target an active instance's state.
 - Do not run an umbrella command and its constituent commands on the same unchanged tree. Reconcile the final base before relying on CI's broad gate, and re-run only validation affected by later changes.

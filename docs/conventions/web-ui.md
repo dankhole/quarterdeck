@@ -146,6 +146,12 @@ Rules for the barrel:
 - Keep entries alphabetized and grouped as `export type { ... }` followed by `export { ... }` per hook.
 - Do not add a top-level `src/hooks/index.ts` that re-exports across domains — cross-domain imports must name their domain.
 
+## Background refreshes
+
+- Keep usable results visible while refreshing the same project and resource. Do not insert a progress row, announce a live status, or toast a routine refresh. A failed refresh should preserve usable choices and explain what needs attention near the affected control.
+- On a cold read, delay passive loading feedback until the wait is noticeable (about 300 ms). For an on-demand picker, put the hint inside the open menu. Do not report an empty result until the read finishes. Keep progress feedback for explicit actions such as Start, Save and manual refresh.
+- Scope cached presentation to the exact destination, including its location when relevant. Ignore superseded reads, even after switching away and back. A cached preview cannot authorize a write or launch. Never let an old search result remain selectable after its project or query changes.
+
 ## Dialog dropdowns and remembered selections
 
 Radix dropdowns inside the new-task dialog use a dialog-local portal container and non-modal dropdown behavior (`modal={false}`). The task harness selector is the reference implementation.

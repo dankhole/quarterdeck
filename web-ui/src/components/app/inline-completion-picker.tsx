@@ -16,7 +16,8 @@ interface InlineCompletionPickerProps {
 	onSelectItem: (item: InlineCompletionItem, index: number) => void;
 	onHoverItem: (index: number) => void;
 	isLoading?: boolean;
-	loadingMessage?: string;
+	/** null keeps the Radix Escape layer mounted without showing a pending search. */
+	loadingMessage?: string | null;
 	emptyMessage?: string | null;
 	side?: "top" | "bottom";
 	children: ReactNode;
@@ -76,6 +77,7 @@ export function InlineCompletionPicker({
 			<RadixPopover.Anchor asChild>{children}</RadixPopover.Anchor>
 			<RadixPopover.Portal>
 				<RadixPopover.Content
+					hidden={isLoading && loadingMessage === null}
 					className="z-50 overflow-hidden rounded-lg border border-border bg-surface-1 shadow-xl"
 					style={{ width: "var(--radix-popover-trigger-width, var(--radix-popover-anchor-width))" }}
 					side={side}

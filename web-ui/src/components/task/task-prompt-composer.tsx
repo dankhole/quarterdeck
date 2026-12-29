@@ -31,6 +31,7 @@ import {
 
 const FILE_MENTION_LIMIT = 8;
 const MENTION_QUERY_DEBOUNCE_MS = 120;
+const MENTION_LOADING_DELAY_MS = 300;
 const TEXTAREA_MAX_HEIGHT = 200;
 
 interface MentionSearch {
@@ -154,6 +155,15 @@ export function TaskPromptComposer({
 	);
 
 	const suggestions = matches && matches.search === search ? matches.items : [];
+	const pendingSearch = matches?.search === search ? null : search;
+	const [slowSearch, setSlowSearch] = useState<MentionSearch | null>(null);
+	useDebouncedEffect(
+		() => {
+			if (pendingSearch) setSlowSearch(pendingSearch);
+		},
+		MENTION_LOADING_DELAY_MS,
+		[pendingSearch],
+	);
 
 	useEffect(() => {
 		setSelectedSuggestionIndex(0);
@@ -404,8 +414,8 @@ export function TaskPromptComposer({
 					selectedIndex={selectedSuggestionIndex}
 					onSelectItem={applySuggestion}
 					onHoverItem={setSelectedSuggestionIndex}
-					isLoading={Boolean(search && matches?.search !== search)}
-					loadingMessage="Loading files..."
+					isLoading={Boolean(pendingSearch)}
+					loadingMessage={slowSearch === pendingSearch ? "Loading files..." : null}
 					emptyMessage="No matching files."
 				>
 					<textarea

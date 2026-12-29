@@ -251,18 +251,18 @@ describe("TaskPiOptions", () => {
 		await choose("litellm/gpt-6.2-sol");
 		expect(onChange).toHaveBeenLastCalledWith({ model: updated });
 	});
-	it.each(["refresh succeeds", "transport fails"])("shows cached choices while updating, then %s", async (outcome) => {
+	it.each(["refresh succeeds", "transport fails"])("silently uses cached choices, then %s", async (outcome) => {
 		const fresh = deferred<{ models: typeof models }>();
 		query.mockReturnValueOnce(fresh.promise).mockResolvedValueOnce({ models, usingCachedModels: true });
 		await act(async () => root.render(<Harness onChange={vi.fn()} />));
-		expect(document.querySelector('[role="status"]')?.textContent).toBe("Updating Pi models…");
+		expect(document.querySelector('[role="status"]')).toBeNull();
 		await openMenu("Starting model");
+		expect(document.querySelector('input[placeholder="Search models…"]')).not.toBeNull();
 		expect(document.body.textContent).toContain("beta/shared-model");
 		await act(async () => {
 			if (outcome === "transport fails") fresh.reject(new Error("Transport failure"));
 			else fresh.resolve({ models: [] });
 		});
-		expect(document.body.textContent).not.toContain("Updating Pi models…");
 		if (outcome === "transport fails") {
 			expect(document.body.textContent).toContain("Showing last loaded models.");
 			expect(document.body.textContent).toContain("beta/shared-model");
@@ -271,16 +271,43 @@ describe("TaskPiOptions", () => {
 			expect(document.body.textContent).not.toContain("beta/shared-model");
 		}
 	});
-	it.each([true, false])("distinguishes an empty cache response with hit=%s", async (hit) => {
+	it("switches projects silently while waiting for both the cache and the refresh", async () => {
+		const onChange = vi.fn();
+		query.mockResolvedValueOnce({ models, defaultModel: models[0] });
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		expect(document.body.textContent).toContain("Default · alpha/shared-model");
+
+		const fresh = deferred<{ models: typeof models }>();
+		const cached = deferred<{ models: typeof models; usingCachedModels: true }>();
+		query.mockReturnValueOnce(fresh.promise).mockReturnValueOnce(cached.promise);
+		projectId += 1;
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		expect(document.querySelector('[role="status"]')).toBeNull();
+		expect(document.body.textContent).not.toContain("Default · alpha/shared-model");
+		await act(async () => cached.resolve({ models: [astra], usingCachedModels: true }));
+		expect(document.querySelector('[role="status"]')).toBeNull();
+		await openMenu("Starting model");
+		expect(document.body.textContent).toContain("openai/gpt-6.3-astra");
+		expect(document.body.textContent).not.toContain("shared-model");
+		await act(async () => fresh.resolve({ models: [{ provider: "gamma", id: "updated" }] }));
+		expect(document.body.textContent).toContain("gamma/updated");
+		expect(document.body.textContent).not.toContain("openai/gpt-6.3-astra");
+		expect(onChange).not.toHaveBeenCalled();
+	});
+	it.each([true, false])("only hints inside the open picker when no choices are cached (hit=%s)", async (hit) => {
 		const fresh = deferred<{ models: typeof models }>();
 		query
 			.mockReturnValueOnce(fresh.promise)
 			.mockResolvedValueOnce(hit ? { models: [], usingCachedModels: true } : { models: [] });
 		await act(async () => root.render(<Harness onChange={vi.fn()} />));
-		expect(document.querySelector('[role="status"]')?.textContent).toBe(
-			hit ? "Updating Pi models…" : "Loading Pi models…",
-		);
-		await act(async () => fresh.resolve({ models: [] }));
+		expect(document.querySelector('[role="status"]')).toBeNull();
+		expect(document.body.textContent).not.toContain("Loading");
+		await openMenu("Starting model");
+		expect(document.querySelector('input[placeholder="Loading models…"]')).not.toBeNull();
+		expect(document.body.textContent).toContain("Pi default");
+		await act(async () => fresh.resolve({ models }));
+		expect(document.querySelector('input[placeholder="Search models…"]')).not.toBeNull();
+		expect(document.body.textContent).toContain("beta/shared-model");
 	});
 	it("reports refresh failures returned with server-cached models", async () => {
 		query.mockResolvedValueOnce({

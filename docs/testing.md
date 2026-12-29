@@ -41,6 +41,14 @@ Share design options or visual results as a small, self-contained HTML review pa
 
 A sub-1280px window is optional stress evidence, not a substitute for desktop coverage. Keep focused regression checks for narrow panes, resizing, scaling, focus and accessible controls. A failure that blocks an action or prevents recovery still matters; a different arrangement at 880px alone is not a reason to redesign the full-width view.
 
+## Windows command execution
+
+Keep routine agent work, builds and tests in the existing terminal. Invoke the tool directly rather than opening a new shell with `start`, `wt` or a bare `Start-Process`. If a PowerShell script is necessary, run it inline with `-NoProfile -NonInteractive`; those flags alone do not prevent a console window from appearing.
+
+For noninteractive subprocesses, prevent the window at the **parent launch site**. In Node use `windowsHide: true` with `spawn` or `execFile`, prefer direct executable arguments, and keep output, exit status and cleanup under the test runner's control. Check nested launchers too: hiding Electron or the outer test runner does not hide a separate PowerShell child. Do not change the user's terminal settings or suppress errors to hide a flash.
+
+If a check specifically requires visible interaction (for example, the external updater handoff), explain it and get approval before running it. Do not change an intentionally visible product workflow to make a test quiet.
+
 ## Command scopes
 
 | Command | Actual scope | Not included |

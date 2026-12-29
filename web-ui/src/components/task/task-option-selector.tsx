@@ -26,6 +26,7 @@ export function TaskOptionSelector({
 	options,
 	disabled,
 	searchable = false,
+	loadingChoices = false,
 	availability,
 	onSelect,
 	portalContainer,
@@ -35,6 +36,7 @@ export function TaskOptionSelector({
 	options: TaskOptionChoice[];
 	disabled?: boolean;
 	searchable?: boolean;
+	loadingChoices?: boolean;
 	availability?: string | null;
 	onSelect: (value: string) => void;
 	portalContainer: HTMLElement | null;
@@ -56,7 +58,8 @@ export function TaskOptionSelector({
 						onSelect={onSelect}
 						disabled={disabled}
 						portalContainer={portalContainer}
-						placeholder="Search models…"
+						placeholder={loadingChoices ? "Loading models…" : "Search models…"}
+						noResultsText={loadingChoices ? "Loading models…" : undefined}
 						dropdownClassName="min-w-[min(24rem,var(--radix-popover-content-available-width))]"
 						buttonClassName={DIALOG_SELECT_TRIGGER_CLASS}
 						iconSize={12}
@@ -107,6 +110,11 @@ export function TaskOptionSelector({
 										) : null}
 									</DropdownMenu.Item>
 								))}
+								{loadingChoices ? (
+									<DropdownMenu.Label role="status" className="kb-meta-text px-2 py-1.5 text-xs">
+										Loading models…
+									</DropdownMenu.Label>
+								) : null}
 							</DropdownMenu.Content>
 						</DropdownMenu.Portal>
 					</DropdownMenu.Root>

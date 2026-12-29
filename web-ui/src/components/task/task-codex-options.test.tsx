@@ -116,6 +116,47 @@ describe("TaskCodexOptions", () => {
 		expect(document.querySelector<HTMLButtonElement>('[aria-label="Reasoning level"]')?.disabled).toBe(true);
 	});
 
+	it("keeps pending discovery inside the open menu and lets users immediately choose default", async () => {
+		query.mockReturnValue(new Promise(() => {}));
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} initial={{ model: "old-model" }} />));
+		expect(document.body.textContent).not.toContain("Loading");
+		expect(document.querySelector('[aria-label="Starting model availability"]')).toBeNull();
+		await openMenu("Starting model");
+		expect(document.querySelector('[role="menu"] [role="status"]')?.textContent).toBe("Loading models…");
+		await choose("Codex default");
+		expect(onChange).toHaveBeenCalledWith({});
+		expect(document.body.textContent).not.toContain("Loading");
+	});
+
+	it("drops the previous project's models and efforts while loading a different catalog", async () => {
+		const renderProject = (projectId: string | null) =>
+			act(async () =>
+				root.render(
+					<TaskCodexOptions projectId={projectId} value={{ model: "model-a" }} onValueChange={vi.fn()} />,
+				),
+			);
+		await renderProject("project-1");
+		await openMenu("Starting model");
+		expect(document.querySelector('[role="menu"]')?.textContent).toContain("Model A");
+		let finish!: (result: { models: typeof models }) => void;
+		query.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+		await renderProject(null);
+		expect(document.body.textContent).not.toContain("Model A");
+		expect(document.querySelector<HTMLButtonElement>('[aria-label="Reasoning level"]')?.disabled).toBe(true);
+		await openMenu("Starting model");
+		expect(document.querySelector('[role="menuitem"]')?.textContent).toBe("Codex default");
+		expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
+		await act(async () => finish({ models: models.slice(1) }));
+		expect(document.body.textContent).not.toContain("Loading");
+		expect(document.body.textContent).not.toContain("Model A");
+		expect(document.querySelector('[role="menu"]')?.textContent).toContain("Model B");
+	});
+
 	it("selects provider models and only their supported efforts inside the dialog", async () => {
 		const onChange = vi.fn();
 		await act(async () => root.render(<Harness onChange={onChange} initial={{}} />));

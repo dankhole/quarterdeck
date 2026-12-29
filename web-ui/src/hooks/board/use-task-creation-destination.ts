@@ -1,4 +1,4 @@
-import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notifyError, showAppToast } from "@/components/app-toaster";
 import { projectName } from "@/components/shared/project-select-options";
 import type { TaskCreateDialog } from "@/components/task/task-create-dialog";
@@ -6,9 +6,8 @@ import { useTaskBranchOptions } from "@/hooks/git/use-task-branch-options";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
 import { fetchProjectState } from "@/runtime/project-state-query";
-import { fetchRuntimeConfig, saveRuntimeConfig } from "@/runtime/runtime-config-query";
+import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
-import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import { slugifyBranchName } from "@/utils/branch-utils";
 import { resolveTaskAgentFallbackId, resolveTaskCreateAgentId } from "@/utils/task-agent-display";
 import {
@@ -17,6 +16,8 @@ import {
 	prepareBackgroundTaskCreation,
 	submitBackgroundTaskCreation,
 } from "./background-task-creation";
+import { isBranchRefValid } from "./task-editor";
+import { useTaskDestinationSettings } from "./use-task-destination-settings";
 
 export type OpenCreatedTask = (target: { projectId: string; taskId: string; taskCreatedAt: number }) => void;
 type DialogProps = ComponentProps<typeof TaskCreateDialog>;
@@ -45,6 +46,8 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 	// Retire late navigation and draft resets, but still report the outcome to the user.
 	const generation = useRef(0);
 	const projectId = open && selection !== currentProjectId ? selection : null;
+	const project = projects.find((p) => p.id === projectId);
+	const available = !!project && project.availability?.status !== "unavailable";
 	useLayoutEffect(() => {
 		generation.current++;
 		if (pending.current) {
@@ -54,26 +57,20 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		return () => {
 			generation.current++;
 		};
-	}, [open, projectId, currentProjectId]);
-	const project = projects.find((p) => p.id === projectId);
-	const available = !!project && project.availability?.status !== "unavailable";
-	const queryFn = useCallback(async () => {
-		if (!projectId) throw new Error("Select a project.");
-		const [state, config] = await Promise.all([fetchProjectState(projectId), fetchRuntimeConfig(projectId)]);
-		if (state.availability?.status === "unavailable") throw new Error("Project folder unavailable.");
-		return { projectId, git: state.git, config };
-	}, [projectId]);
-	const query = useTrpcQuery({ enabled: available, queryFn });
-	const destination = available && query.data?.projectId === projectId ? query.data : null;
-	const config = destination?.config;
-	const git = destination?.git;
+	}, [open, projectId, currentProjectId, project?.path, available]);
+	const { settings, status, refresh } = useTaskDestinationSettings(available ? project : undefined);
+	const ready = status === "ready";
+	const config = settings?.config;
+	const git = settings?.git;
 	const { createTaskBranchOptions, defaultTaskBranchRef } = useTaskBranchOptions({
 		projectGit: git ?? null,
 		configDefaultBaseRef: config?.defaultBaseRef,
 	});
-	const folderOnly = !!git?.folderOnly;
-	const branchRef = folderOnly ? "" : (draft.branchRef ?? defaultTaskBranchRef);
+	const folderOnly = git?.folderOnly ?? project?.folderOnly ?? false;
 	const useWorktree = !folderOnly && (draft.useWorktree ?? config?.defaultUseWorktree ?? true);
+	const missingBranch =
+		useWorktree && !!draft.branchRef && !isBranchRefValid(draft.branchRef, createTaskBranchOptions);
+	const branchRef = folderOnly || missingBranch ? "" : (draft.branchRef ?? defaultTaskBranchRef);
 	const agentId = config
 		? resolveTaskCreateAgentId({
 				rememberedAgentId: editor.newTaskAgentId,
@@ -94,22 +91,25 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		disabled:
 			generating || editor.isGeneratingBranchName || submitting || uncertain.current?.scope === generation.current,
 		onSelect(id) {
-			if (id === (projectId ?? currentProjectId) && !query.isError) return;
+			if (id === (projectId ?? currentProjectId)) {
+				if (status === "error") refresh();
+				return;
+			}
 			setDraft({});
 			setError(undefined);
-			if (id === projectId) void query.refetch();
-			else setSelection(id === currentProjectId ? null : id);
+			setSelection(id === currentProjectId ? null : id);
 		},
 	};
 	if (!projectId) return { projectPicker: picker, submitting };
 	if (!available) picker.error = "This project is no longer available. Choose another project.";
-	else if (query.isError) picker.error = "Could not load project settings. Select the project again to retry.";
-	else if (!destination) picker.status = "Loading project settings…";
+	else if (status === "error") picker.error = "Could not load project settings. Select the project again to retry.";
+	else if (!settings && status === "slow") picker.status = "Loading project settings…";
+	else if (ready && missingBranch) picker.error = "The selected branch is no longer available. Choose a base ref.";
 	else picker.error = error;
 
 	async function submit(mode: CreateMode, keepOpen = false): Promise<string | null> {
-		if (!destination || !project || pending.current) return null;
-		const id = destination.projectId;
+		if (!ready || missingBranch || !project || pending.current) return null;
+		const id = project.id;
 		const scope = generation.current;
 		const input = {
 			projectId: id,
@@ -178,8 +178,18 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 					if (!flushed.ok) throw new Error(flushed.message ?? "Could not save pending changes.");
 					const state = await fetchProjectState(id);
 					if (!ownsDraft()) return null;
-					if (!!state.git.folderOnly !== folderOnly)
-						throw new Error("The project type changed. Reopen New task to reload it.");
+					if (state.repoPath !== project.path || !!state.git.folderOnly !== folderOnly)
+						throw new Error("The project location or type changed. Reopen New task to reload it.");
+					if (
+						useWorktree &&
+						branchRef !== config?.defaultBaseRef?.trim() &&
+						!state.git.branches.includes(branchRef) &&
+						branchRef !== state.git.currentBranch &&
+						branchRef !== state.git.defaultBranch
+					) {
+						refresh();
+						throw new Error("The selected branch is no longer available. Review the base ref and try again.");
+					}
 					prepared = prepareBackgroundTaskCreation({ ...input, state });
 				}
 				const { taskId: preparedTaskId, createdAt: taskCreatedAt } = prepared.command.task;
@@ -229,7 +239,7 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		projectPicker: picker,
 		projectId,
 		submitting,
-		submissionDisabled: !destination,
+		submissionDisabled: !ready || missingBranch,
 		agentId,
 		agentOptions: config?.agents ?? [],
 		codexOptions: draft.codexOptions,
@@ -250,13 +260,13 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		branchName: draft.branchName ?? "",
 		onBranchNameEdit: (value) => setDraft((previous) => ({ ...previous, branchName: value })),
 		isGeneratingBranchName: generating,
-		isLlmGenerationDisabled: !config?.textGenerationAvailable,
+		isLlmGenerationDisabled: !ready || !config?.textGenerationAvailable,
 		async onGenerateBranchName() {
-			if (!destination || generating) return;
+			if (!ready || !project || generating) return;
 			const scope = generation.current;
 			setGenerating(true);
 			try {
-				const result = await getRuntimeTrpcClient(destination.projectId).project.generateBranchName.mutate({
+				const result = await getRuntimeTrpcClient(project.id).project.generateBranchName.mutate({
 					prompt: editor.newTaskPrompt.trim(),
 				});
 				if (scope !== generation.current) return;
@@ -274,15 +284,17 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		groupBranchesByFolder: config?.groupBranchesByFolder ?? false,
 		onBranchRefChange: (value) => setDraft((previous) => ({ ...previous, branchRef: value })),
 		defaultBaseRef: config?.defaultBaseRef,
-		async onSetDefaultBaseRef(value) {
-			if (!destination) return;
-			try {
-				const scope = generation.current;
-				await saveRuntimeConfig(destination.projectId, { defaultBaseRef: value ?? "" });
-				if (scope === generation.current) await query.refetch();
-			} catch {
-				notifyError("Could not update the default base ref.");
-			}
-		},
+		onSetDefaultBaseRef:
+			ready && project
+				? async (value) => {
+						try {
+							const scope = generation.current;
+							await saveRuntimeConfig(project.id, { defaultBaseRef: value ?? "" });
+							if (scope === generation.current) refresh();
+						} catch {
+							notifyError("Could not update the default base ref.");
+						}
+					}
+				: undefined,
 	} satisfies Partial<DialogProps>;
 }
