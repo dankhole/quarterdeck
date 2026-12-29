@@ -103,6 +103,7 @@ interface HarnessProps {
 	submissionDisabled?: boolean;
 	submitting?: boolean;
 	initialPrompt: string;
+	folderOnly?: boolean;
 	initialBranchName?: string;
 	onGenerateBranchName?: () => void;
 	groupBranchesByFolder?: boolean;
@@ -143,6 +144,7 @@ function Harness({
 	submissionDisabled,
 	submitting,
 	initialPrompt,
+	folderOnly = false,
 	initialBranchName = "",
 	onGenerateBranchName = () => {},
 	initialImages = [],
@@ -156,7 +158,7 @@ function Harness({
 	const [prompt, setPrompt] = useState(initialPrompt);
 	const [images, setImages] = useState<TaskImage[]>(initialImages);
 	const [agentId, setAgentId] = useState<"claude" | "codex" | "pi">("claude");
-	const [useWorktree, setUseWorktree] = useState(true);
+	const [useWorktree, setUseWorktree] = useState(!folderOnly);
 	const [createFeatureBranch, setCreateFeatureBranch] = useState(false);
 	const [branchName, setBranchName] = useState(initialBranchName);
 	return (
@@ -211,6 +213,7 @@ function Harness({
 				onPiOptionsChange={() => {}}
 				onCreateAndStart={onCreateAndStart}
 				onCreateStartAndOpen={onCreateStartAndOpen}
+				folderOnly={folderOnly}
 				useWorktree={useWorktree}
 				onUseWorktreeChange={setUseWorktree}
 				createFeatureBranch={createFeatureBranch}
@@ -566,6 +569,30 @@ describe("TaskCreateDialog", () => {
 		expect(toolbar.textContent).not.toContain("Split into");
 		expect(requireTextarea(container).value).toBe("- First task\n- Second task");
 	});
+
+	it.each([false, true])(
+		"puts the folder project notice beside the launch controls (Classic: %s)",
+		async (classic) => {
+			const style = installTestClassicStyle();
+			try {
+				await act(async () => {
+					style.set(classic);
+					root.render(<Harness initialPrompt="Review this folder" folderOnly baseRef="" />);
+				});
+				const start = findButtonByText(container, "Start task");
+				const footer = start.closest(".kb-dialog-footer");
+				const notice = "Folder project: tasks run directly in this folder without Git or isolated worktrees.";
+				expect(footer?.textContent).toContain(notice);
+				expect(footer?.contains(findSwitchByLabel(container, "Create more"))).toBe(true);
+				expect(footer?.contains(findButtonByText(container, "Start and open"))).toBe(true);
+				expect(start.disabled).toBe(false);
+				const groups = [...container.querySelectorAll("section[aria-labelledby]")];
+				expect(groups.map((group) => group.querySelector("h3")?.textContent)).toEqual(["Agent"]);
+			} finally {
+				act(() => style.dispose());
+			}
+		},
+	);
 
 	it("keeps framed option groups in Classic and preserves the draft across a style change", async () => {
 		const style = installTestClassicStyle();

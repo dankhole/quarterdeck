@@ -349,21 +349,17 @@ export function TaskCreateDialog({
 								/>
 							) : null}
 						</section>
-						<section aria-labelledby={workspaceHeadingId} className={groupClass}>
-							<h3 id={workspaceHeadingId} className={headingClass}>
-								Workspace
-							</h3>
-							{baseRefWarning && (
-								<p role="status" className="text-sm text-readable-status-orange">
-									{baseRefWarning}
-									{requireExplicitBaseRef ? " Choose a base ref to continue." : ""}
-								</p>
-							)}
-							{folderOnly ? (
-								<p className="kb-meta-text text-xs">
-									Folder project: tasks run directly in this folder without Git or isolated worktrees.
-								</p>
-							) : (
+						{!folderOnly && (
+							<section aria-labelledby={workspaceHeadingId} className={groupClass}>
+								<h3 id={workspaceHeadingId} className={headingClass}>
+									Workspace
+								</h3>
+								{baseRefWarning && (
+									<p role="status" className="text-sm text-readable-status-orange">
+										{baseRefWarning}
+										{requireExplicitBaseRef ? " Choose a base ref to continue." : ""}
+									</p>
+								)}
 								<div
 									className={cn(
 										classic ? "space-y-2" : "grid min-w-0 gap-x-2 gap-y-4",
@@ -460,34 +456,46 @@ export function TaskCreateDialog({
 										) : null}
 									</div>
 								</div>
-							)}
-							{!useWorktree && !folderOnly ? (
-								<div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-status-orange/10 border border-status-orange/20 px-2 py-1.5 text-[11px] text-status-orange leading-snug">
-									<AlertTriangle size={12} className="mt-0.5 shrink-0" />
-									<span>
-										Without isolation, the task runs directly on{" "}
-										<code className="rounded bg-status-orange/15 px-1 py-px font-mono text-[11px]">
-											{currentBranch ?? "detached HEAD"}
-										</code>{" "}
-										in your main checkout. Running multiple tasks at once may cause file conflicts.
-									</span>
-								</div>
-							) : null}
-						</section>
+								{!useWorktree && (
+									<div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-status-orange/10 border border-status-orange/20 px-2 py-1.5 text-[11px] text-status-orange leading-snug">
+										<AlertTriangle size={12} className="mt-0.5 shrink-0" />
+										<span>
+											Without isolation, the task runs directly on{" "}
+											<code className="rounded bg-status-orange/15 px-1 py-px font-mono text-[11px]">
+												{currentBranch ?? "detached HEAD"}
+											</code>{" "}
+											in your main checkout. Running multiple tasks at once may cause file conflicts.
+										</span>
+									</div>
+								)}
+							</section>
+						)}
 					</DialogBody>
 					{/* Portalled menu items aren't all native controls covered by the disabled fieldset. */}
 					<div ref={setDropdownPortalContainer} inert={submitting} />
 					<DialogFooter className={classic ? "px-3 sm:px-[18px]" : undefined}>
-						<div className={classic ? "contents" : "mr-auto flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2"}>
+						<div
+							className={cn(
+								classic && !folderOnly
+									? "contents"
+									: "mr-auto flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2",
+								folderOnly && "grow basis-[min(100%,360px)]",
+							)}
+						>
 							{!classic && !folderOnly && workspaceSwitches}
 							<TaskSwitch
 								label="Create more"
 								checked={createMore}
 								onCheckedChange={setCreateMore}
-								className={classic ? "mr-auto max-[419px]:basis-full" : undefined}
+								className={classic && !folderOnly ? "mr-auto max-[419px]:basis-full" : undefined}
 							/>
+							{folderOnly && (
+								<p className="kb-meta-text min-w-0 grow basis-48 text-xs">
+									Folder project: tasks run directly in this folder without Git or isolated worktrees.
+								</p>
+							)}
 						</div>
-						<div className={classic ? "contents" : "flex max-w-full flex-wrap justify-end gap-2"}>
+						<div className={classic && !folderOnly ? "contents" : "flex max-w-full flex-wrap justify-end gap-2"}>
 							{onCreateAndStart && onCreateStartAndOpen ? (
 								<Button
 									variant="ghost"
