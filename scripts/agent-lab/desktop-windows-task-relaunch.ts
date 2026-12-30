@@ -1,9 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "playwright-core";
+import { desktopDiagnosticRecordDataSchema } from "../../src/core/api/desktop-diagnostics";
 import type { RuntimeTaskSessionSummary } from "../../src/core/api/task-session";
 import { areFileSystemPathsEqual } from "../../src/core/path-comparison";
+import { readDiagnosticJournal } from "../../src/diagnostics/journal";
+import {
+	getDiagnosticInstancesRootPath,
+	readRuntimeDiagnosticDescriptor,
+} from "../../src/diagnostics/runtime-instance";
 import { discoverRuntimeOwner } from "../../src/server/runtime-ownership";
 import { DesktopLabDriver } from "./desktop-driver";
 import { readDesktopFakeHistory } from "./desktop-fake-history";
@@ -322,10 +328,69 @@ async function checkpoint<T extends ObservedChat & { acknowledgedBytes: number |
 
 type Checkpoint = Awaited<ReturnType<typeof checkpoint>>;
 
+/** Lab acceptance only: read the isolated main journal, never the runtime projection or a live endpoint. */
+async function readSystemShutdownRequest(stateHome: string, before: Checkpoint, attemptedAt: number) {
+	const { appPid, helperPid, generation } = before.runtime;
+	const root = getDiagnosticInstancesRootPath(stateHome);
+	for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+		if (!entry.isDirectory()) continue;
+		const directory = join(root, entry.name);
+		const descriptor = await readRuntimeDiagnosticDescriptor(join(directory, "runtime.json")).catch(() => null);
+		const journal = join(directory, "journal");
+		if (
+			descriptor?.processKind !== "desktop" ||
+			descriptor.pid !== appPid ||
+			descriptor.runtimeInstanceId !== entry.name ||
+			(descriptor.creationIdentity && descriptor.creationIdentity !== before.mainBirth) ||
+			!areFileSystemPathsEqual(descriptor.journalDirectory, journal) ||
+			!(await lstat(journal).catch(() => null))?.isDirectory()
+		)
+			continue;
+		const { records } = await readDiagnosticJournal(journal);
+		for (const record of records) {
+			if (
+				record.name !== "desktop.shutdown" ||
+				record.kind !== "event" ||
+				record.source !== "runtime" ||
+				record.timestamp < attemptedAt ||
+				record.runtimeInstanceId !== entry.name ||
+				record.context.operationId !== entry.name
+			)
+				continue;
+			const parsed = desktopDiagnosticRecordDataSchema.safeParse(record.payload);
+			if (!parsed.success) continue;
+			const { event, state } = parsed.data;
+			if (
+				event.kind === "shutdown" &&
+				event.phase === "requested" &&
+				event.intent === "system_shutdown" &&
+				state.runtime.generation === generation &&
+				state.runtime.helperPid === helperPid &&
+				state.runtime.ownership === "owned"
+			) {
+				return {
+					name: record.name,
+					phase: event.phase,
+					intent: event.intent,
+					desktopInstanceId: entry.name,
+					sequence: record.sequence,
+					appPid,
+					helperPid,
+					generation,
+				};
+			}
+		}
+	}
+	throw new Error(
+		"Refusing to relaunch without a desktop.shutdown system_shutdown request for the same app and runtime generation.",
+	);
+}
+
 async function closeAndVerify(driver: DesktopLabDriver, before: Checkpoint, prior: readonly FakeInvocationReceipt[]) {
 	const { fixture } = driver;
 	const { cycle } = before;
-	const via = cycle === 0 ? "window_close" : undefined;
+	const via = cycle === 0 ? "window_close" : cycle === 1 ? "query_session_end" : undefined;
+	const attemptedAt = Date.now();
 	await driver.stop(undefined, via);
 	const { manifest, config } = fixture;
 	const shutdown = manifest.shutdown;
@@ -340,6 +405,18 @@ async function closeAndVerify(driver: DesktopLabDriver, before: Checkpoint, prio
 		shutdown.remainingBeforeFallback?.length !== 0
 	)
 		throw new Error("Refusing to relaunch without a confirmed graceful Windows shutdown.");
+	if (via === "query_session_end") {
+		const query = shutdown.gracefulQuit.sessionQuery;
+		if (
+			query?.delivery !== "injected_win32_window_message" ||
+			query.message !== "WM_QUERYENDSESSION" ||
+			query.targetPid !== before.runtime.appPid ||
+			query.result !== "vetoed"
+		)
+			throw new Error(
+				"Refusing to relaunch without a synchronous WM_QUERYENDSESSION veto from the exact lab window.",
+			);
+	}
 	const stopped = await readRuntime(fixture, "stopped");
 	if (stopped.generation !== before.runtime.generation) throw new Error("Quit released a different runtime.");
 	// Census only after all workers are gone, including any short-lived retry or launch during Quit.
@@ -368,9 +445,12 @@ async function closeAndVerify(driver: DesktopLabDriver, before: Checkpoint, prio
 		if (current && (!current.startedAt || current.startedAt === shell.birth))
 			throw new Error("Graceful Quit did not confirm exit of the exact workspace shell.");
 	}
+	const systemShutdownRequest =
+		via === "query_session_end" ? await readSystemShutdownRequest(config.stateHome, before, attemptedAt) : undefined;
 	await writeJsonAtomic(join(manifest.artifactDir, `windows-task-relaunch-${cycle}-shutdown.json`), {
 		manifest,
 		stopped,
+		systemShutdownRequest,
 		handoff,
 		invocations: { prior: prior.length, unseen: receipts.length - prior.length, total: receipts.length },
 		workspaceShell: shell && { ...shell, exactProcessExited: true },
@@ -469,7 +549,7 @@ export async function exerciseWindowsTaskRelaunch(
 				active.push(await exerciseChat(page, driver, projectId, chat, cycle, ordinal));
 			}
 		}
-		// Exercise mixed custody on the ordinary Quit only; keep the in-flight shutdown free of extra actions.
+		// Exercise mixed custody on the injected native session query; keep the in-flight Quit free of extra actions.
 		const target = active.at(-1);
 		const shell =
 			cycle === 1 && target

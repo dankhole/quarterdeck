@@ -1,6 +1,7 @@
 import { type AppDetailsOptions, BrowserWindow } from "electron";
 import { DESKTOP_WINDOW_FULLSCREEN_CHANNEL, type DesktopWindowFullscreen } from "./desktop-ipc-channels.js";
 import { openDesktopExternalUrl } from "./desktop-shell-open.js";
+import type { DesktopCloseReason } from "./quit-coordinator.js";
 import type { ApprovedRenderer } from "./renderer-admission.js";
 import { desktopUrl, externalWebUrl, isProductPage } from "./security-policy.js";
 import { type DesktopSurfaceAction, desktopSurfaceAction } from "./startup-surface.js";
@@ -15,7 +16,7 @@ export interface DesktopWindowOptions {
 	integratedTitleBar?: boolean;
 	windowsAppDetails?: AppDetailsOptions;
 	closeBehavior?: "hide" | "destroy" | "quit";
-	onQuitRequested?: () => void;
+	onQuitRequested?: (reason: DesktopCloseReason) => void;
 	title?: string;
 	onSurfaceAction: (action: DesktopSurfaceAction, sender: ApprovedRenderer) => void;
 	onRendererFailed: () => void;
@@ -71,15 +72,16 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		window.on("leave-full-screen", () => sendFullscreen(false));
 	}
 	if (options.closeBehavior === "quit") {
-		const requestQuit = (event: { preventDefault(): void }): void => {
+		const requestQuit = (event: { preventDefault(): void }, reason: DesktopCloseReason): void => {
 			if (options.isQuitting()) return;
 			event.preventDefault();
-			options.onQuitRequested?.();
+			options.onQuitRequested?.(reason);
 		};
-		window.on("close", requestQuit);
-		// Windows can skip before-quit at logoff/restart. Veto synchronously
-		// while the main window still owns drafts; session-end is too late.
-		if (process.platform === "win32") window.on("query-session-end", requestQuit);
+		window.on("close", (event) => requestQuit(event, "quit"));
+		// Windows can skip before-quit at logoff/restart. Veto the OS query and
+		// attempt guarded local Quit; this does not resume a cancelled OS action.
+		if (process.platform === "win32")
+			window.on("query-session-end", (event) => requestQuit(event, "system_shutdown"));
 	} else if (options.closeBehavior !== "destroy") {
 		window.on("close", (event) => {
 			if (options.isQuitting()) return;

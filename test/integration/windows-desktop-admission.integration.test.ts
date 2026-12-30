@@ -398,6 +398,47 @@ console.log(JSON.stringify({ first, linkedReader, changedModule, rewrittenReceip
 		});
 	}, 30_000);
 
+	it("admits an isolated descriptor even without shutdown-order evidence", async () => {
+		await select(first);
+		const script = join(temporary, "isolation-result.mjs");
+		const module = pathToFileURL(resolve("src/desktop-install/windows-admission-isolation.ts")).href;
+		const path = join(first.payload, "host/resources/runtime/admission-isolation.node");
+		const digest = await desktopFileSha256(path);
+		await writeFile(
+			script,
+			`import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { toNamespacedPath } from 'node:path';
+import { isolateWindowsAdmission } from ${JSON.stringify(module)};
+const path = ${JSON.stringify(path)};
+const isolate = () => isolateWindowsAdmission(${JSON.stringify(first.payload)}, ${JSON.stringify(digest)}, 198);
+const dlopen = process.dlopen;
+let isolatedBeforeDiagnostic;
+process.dlopen = (module, filename, ...args) => {
+    if (filename === toNamespacedPath(path)) {
+        // Drop the optional native result and observe whether isolation was already published.
+        Object.defineProperty(module.exports, 'shutdownLevel', {
+            configurable: true,
+            set() { isolatedBeforeDiagnostic = this.isolatedFd; },
+        });
+    }
+    return dlopen(module, filename, ...args);
+};
+try {
+    assert.equal(await isolate(), false);
+} finally {
+    process.dlopen = dlopen;
+}
+assert.equal(isolatedBeforeDiagnostic, 198);
+const native = createRequire(import.meta.url)(path);
+delete native.shutdownLevel;
+assert.equal(await isolate(), false);
+delete native.isolatedFd;
+await assert.rejects(isolate(), { code: 'installation_changed' });`,
+		);
+		await execute(dispatcher, ["--import", import.meta.resolve("tsx"), script], options);
+	}, 20_000);
+
 	it("refuses hard links, redirected ancestors and a mismatched stable watcher", async () => {
 		await select(first);
 		await mutate(first.lock);
@@ -464,7 +505,7 @@ function check(fd) {
 				`${common}
 check(198);
 const isolation = path.join(path.dirname(process.execPath), 'resources/runtime/admission-isolation.node');
-if (require(isolation) !== 198) throw Error('host admission not isolated');
+require('node:assert/strict').deepStrictEqual(require(isolation), { isolatedFd: 198, shutdownLevel: 0x300 });
 check(198);
 report('host', JSON.stringify([process.execPath, process.env.QUARTERDECK_INSTALLATION_ID, process.cwd()]));
 wait(() => flag('quit'));
@@ -481,7 +522,7 @@ for (const name of ['helper', 'survivor']) {
 				join(dir, "helper.cjs"),
 				`${common}
 check(4);
-if (require(process.env.ISOLATION_MODULE) !== 4) throw Error('helper admission not isolated');
+require('node:assert/strict').deepStrictEqual(require(process.env.ISOLATION_MODULE), { isolatedFd: 4, shutdownLevel: 0x180 });
 check(4);
 cp.spawn(process.execPath, [path.join(__dirname, 'nested.cjs')], {
     detached:true, windowsHide:true, stdio:'ignore'

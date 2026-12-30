@@ -42,8 +42,18 @@ import {
 	DesktopProcessEvidenceSchema,
 	desktopLabResourcesPath,
 } from "./desktop-types";
+import { injectWindowsSessionQuery } from "./desktop-windows-session-query";
 import { writeJsonAtomic } from "./paths";
 import { captureDesktopDiagnosticSnapshot } from "./snapshot";
+
+type DesktopStopRoute = DesktopLabShutdownEvidence["gracefulQuit"]["via"];
+
+type DesktopSessionQueryEvaluationModule = {
+	app: Pick<DesktopEvaluationModule["app"], "isPackaged" | "getAppPath" | "getPath">;
+	BrowserWindow: {
+		getAllWindows: () => Array<{ getNativeWindowHandle: () => Buffer; webContents: { getURL: () => string } }>;
+	};
+};
 
 function wait(milliseconds: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -856,7 +866,7 @@ export class DesktopLabDriver {
 		}
 	}
 
-	stop(failure?: unknown, via?: "window_close"): Promise<void> {
+	stop(failure?: unknown, via?: DesktopStopRoute): Promise<void> {
 		if (this.retired) return this.stopPromise ?? Promise.resolve();
 		if (!this.stopPromise) {
 			if (this.retirementPromise) {
@@ -869,7 +879,55 @@ export class DesktopLabDriver {
 		return this.stopPromise;
 	}
 
-	private async stopApplication(failure: unknown, via?: "window_close"): Promise<void> {
+	private async injectSessionQuery(application: ElectronApplication) {
+		const { manifest, config } = this.fixture;
+		const main = this.originalMain;
+		if (!main?.startedAt || main.pid !== manifest.mainPid)
+			throw new Error("Native session query requires the original lab Electron process.");
+		const target = await withDesktopDeadline(
+			application.evaluate(({ app, BrowserWindow }: DesktopSessionQueryEvaluationModule) => {
+				const [window, extra] = BrowserWindow.getAllWindows();
+				const url = window?.webContents.getURL();
+				if (
+					!window ||
+					extra ||
+					!url?.startsWith("app://quarterdeck/") ||
+					url.startsWith("app://quarterdeck/__desktop/")
+				)
+					throw new Error("Native session query requires a single active lab workspace window.");
+				const hwnd = window.getNativeWindowHandle();
+				if (hwnd.length !== 8 && hwnd.length !== 4) throw new Error("Unexpected native HWND size.");
+				return {
+					hwndHex: (hwnd.length === 8 ? hwnd.readBigUInt64LE() : hwnd.readUInt32LE()).toString(16),
+					pid: process.pid,
+					packaged: app.isPackaged,
+					appPath: app.getAppPath(),
+					userDataPath: app.getPath("userData"),
+				};
+			}),
+			"Native session query HWND capture",
+			5_000,
+		);
+		if (
+			target.pid !== main.pid ||
+			!target.packaged ||
+			!areFileSystemPathsEqual(target.appPath, join(desktopLabResourcesPath(manifest), "app.asar")) ||
+			!areFileSystemPathsEqual(target.userDataPath, config.userDataPath)
+		)
+			throw new Error("Native session query refused a window outside the isolated lab application.");
+		// The sender lives outside Electron: a closing BrowserWindow/SDK connection
+		// cannot discard its receipt. Require a real reply even if SDK exit wins the race.
+		if (!(await injectWindowsSessionQuery(target.hwndHex, main.pid, main.startedAt)))
+			throw new Error("Native WM_QUERYENDSESSION returned TRUE instead of a synchronous veto.");
+		return {
+			delivery: "injected_win32_window_message",
+			message: "WM_QUERYENDSESSION",
+			targetPid: main.pid,
+			result: "vetoed",
+		} as const;
+	}
+
+	private async stopApplication(failure: unknown, via?: DesktopStopRoute): Promise<void> {
 		this.stopped = true;
 		// Installer writes and bounded secondary process proof leaves must actually
 		// settle before cleanup can remove their fixture or stop its primary helper.
@@ -946,14 +1004,18 @@ export class DesktopLabDriver {
 				const application = this.application;
 				const exited = this.applicationClosed;
 				const close = async () => {
-					if (via !== "window_close") return application.close(); // Playwright sends app.quit().
+					if (!via) return application.close(); // Playwright sends app.quit().
 					if (process.platform !== "win32" || !exited)
-						throw new Error("Window Close requires the Windows SDK shutdown observation.");
-					await application.evaluate(({ BrowserWindow }: DesktopEvaluationModule) => {
-						const windows = BrowserWindow.getAllWindows();
-						if (windows.length !== 1) throw new Error("Window Close requires a single workspace window.");
-						windows[0]?.close();
-					});
+						throw new Error("Window shutdown requires the Windows SDK shutdown observation.");
+					if (via === "query_session_end") {
+						shutdown.gracefulQuit.sessionQuery = await this.injectSessionQuery(application);
+					} else {
+						await application.evaluate(({ BrowserWindow }: DesktopEvaluationModule) => {
+							const windows = BrowserWindow.getAllWindows();
+							if (windows.length !== 1) throw new Error("Window Close requires a single workspace window.");
+							windows[0]?.close();
+						});
+					}
 					await exited;
 				};
 				const closing = close();

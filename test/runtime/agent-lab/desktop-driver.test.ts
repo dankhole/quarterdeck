@@ -14,7 +14,8 @@ import { DesktopMainLossError, type DesktopMainLossProof } from "../../../script
 import type * as desktopProcesses from "../../../scripts/agent-lab/desktop-processes";
 import { listDesktopProcesses, stopOwnedDesktopProcesses } from "../../../scripts/agent-lab/desktop-processes";
 import { captureDesktopShutdownEvidence } from "../../../scripts/agent-lab/desktop-shutdown-evidence";
-import type { DesktopLabProcess } from "../../../scripts/agent-lab/desktop-types";
+import { type DesktopLabProcess, desktopLabResourcesPath } from "../../../scripts/agent-lab/desktop-types";
+import { injectWindowsSessionQuery } from "../../../scripts/agent-lab/desktop-windows-session-query";
 import { captureDesktopDiagnosticSnapshot } from "../../../scripts/agent-lab/snapshot";
 
 const cleanupPollWait = vi.fn(async (_milliseconds: number) => {});
@@ -34,6 +35,7 @@ vi.mock("../../../scripts/agent-lab/snapshot", () => ({ captureDesktopDiagnostic
 vi.mock("../../../scripts/agent-lab/desktop-shutdown-evidence", () => ({
 	captureDesktopShutdownEvidence: vi.fn(async () => undefined),
 }));
+vi.mock("../../../scripts/agent-lab/desktop-windows-session-query", () => ({ injectWindowsSessionQuery: vi.fn() }));
 vi.mock("../../../scripts/agent-lab/desktop-processes", async (importOriginal) => {
 	const original = await importOriginal<typeof desktopProcesses>();
 	return { ...original, listDesktopProcesses: vi.fn(), stopOwnedDesktopProcesses: vi.fn() };
@@ -190,6 +192,56 @@ async function prepareRetirement(appendLog?: (path: string, text: string) => Pro
 	vi.mocked(listDesktopProcesses).mockResolvedValue([]);
 	events.emit("close");
 	return { driver, fixture, main, proof, application, quit, stdout, stderr };
+}
+
+async function prepareWindowsSessionQuery({ foreignProfile = false, workspace = true } = {}) {
+	Object.defineProperty(process, "platform", { value: "win32" });
+	const fixture = await createFixture();
+	fixture.manifest.appPath = join(fixture.config.tempRoot, "selected-app");
+	fixture.manifest.executablePath = join(fixture.manifest.appPath, "Quarterdeck.exe");
+	const bootstrap = {
+		pid: process.pid + 1,
+		parentPid: 1,
+		startedAt: "windows:100",
+		command: `"${fixture.manifest.appPath}\\Quarterdeck.exe" "--user-data-dir=${fixture.config.userDataPath}"`,
+	};
+	const main = { pid: process.pid, parentPid: bootstrap.pid, startedAt: "windows:101", command: "lab Electron" };
+	const events = new EventEmitter();
+	const close = vi.fn(async () => {});
+	const window = {
+		getNativeWindowHandle: vi.fn(() => Buffer.from("efcdab8901000000", "hex")),
+		webContents: { getURL: () => (workspace ? "app://quarterdeck/project" : "app://quarterdeck/__desktop/error") },
+	};
+	const module = {
+		app: {
+			isPackaged: true,
+			getAppPath: () => join(desktopLabResourcesPath(fixture.manifest), "app.asar"),
+			getPath: () => (foreignProfile ? join(fixture.config.tempRoot, "other-profile") : fixture.config.userDataPath),
+		},
+		BrowserWindow: { getAllWindows: () => [window] },
+	};
+	const evaluate = vi
+		.fn(async (callback: (value: typeof module) => unknown) => callback(module))
+		.mockResolvedValueOnce({ pid: main.pid, parentPid: bootstrap.pid });
+	const application = Object.assign(mockApplication(bootstrap.pid, close), {
+		once: events.once.bind(events),
+		evaluate,
+	});
+	vi.mocked(_electron.launch).mockResolvedValue(application);
+	vi.mocked(listDesktopProcesses).mockResolvedValue([bootstrap, main]);
+	const driver = new DesktopLabDriver(fixture, cleanupPollWait);
+	await driver.launch();
+	return {
+		driver,
+		fixture,
+		main,
+		close,
+		window,
+		sdkExited() {
+			vi.mocked(listDesktopProcesses).mockResolvedValue([]);
+			events.emit("close");
+		},
+	};
 }
 
 async function removeFixture(fixture: DesktopLabFixture): Promise<void> {
@@ -585,6 +637,69 @@ describe("desktop driver cleanup orchestration", () => {
 			}
 		},
 	);
+
+	it.each(["vetoed", "allowed", "transport failure"] as const)(
+		"still requires the native %s reply when Electron exits before the sender returns",
+		async (reply) => {
+			const { driver, fixture, main, close, window, sdkExited } = await prepareWindowsSessionQuery();
+			const nativeReply = deferred<boolean>();
+			vi.mocked(injectWindowsSessionQuery).mockReturnValueOnce(nativeReply.promise);
+			try {
+				let finished = false;
+				const stopping = driver.stop(undefined, "query_session_end").finally(() => {
+					finished = true;
+				});
+				const outcome =
+					reply === "vetoed"
+						? expect(stopping).resolves.toBeUndefined()
+						: expect(stopping).rejects.toThrow(reply === "allowed" ? "returned TRUE" : "transport failed");
+				await vi.waitFor(() =>
+					expect(injectWindowsSessionQuery).toHaveBeenCalledExactlyOnceWith("189abcdef", main.pid, main.startedAt),
+				);
+				expect(window.getNativeWindowHandle).toHaveBeenCalledOnce();
+				sdkExited();
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(finished).toBe(false);
+				if (reply === "transport failure") nativeReply.reject(new Error("Native session query transport failed."));
+				else nativeReply.resolve(reply === "vetoed");
+				await outcome;
+				expect(close).not.toHaveBeenCalled();
+				expect(stopOwnedDesktopProcesses).not.toHaveBeenCalled();
+				const grace = fixture.manifest.shutdown?.gracefulQuit;
+				expect(grace?.outcome).toBe(reply === "vetoed" ? "sdk_close_completed" : "unconfirmed");
+				expect(grace?.sessionQuery).toEqual(
+					reply === "vetoed"
+						? {
+								delivery: "injected_win32_window_message",
+								message: "WM_QUERYENDSESSION",
+								targetPid: main.pid,
+								result: "vetoed",
+							}
+						: undefined,
+				);
+			} finally {
+				sdkExited();
+				nativeReply.resolve(false);
+				await driver.stop().catch(() => undefined);
+				await removeFixture(fixture);
+			}
+		},
+	);
+
+	it.each([
+		[{ foreignProfile: true }, "outside the isolated lab application"],
+		[{ workspace: false }, "requires a single active lab workspace window"],
+	] as const)("refuses to inject outside the active lab workspace: %j", async (options, message) => {
+		const { driver, fixture, close } = await prepareWindowsSessionQuery(options);
+		try {
+			await expect(driver.stop(undefined, "query_session_end")).rejects.toThrow(message);
+			expect(injectWindowsSessionQuery).not.toHaveBeenCalled();
+			expect(close).not.toHaveBeenCalled();
+			expect(fixture.manifest.shutdown?.gracefulQuit.sessionQuery).toBeUndefined();
+		} finally {
+			await removeFixture(fixture);
+		}
+	});
 
 	it.each(["normal", "earlier_failed_scenario"] as const)(
 		"records successful fallback cleanup without treating it as graceful Quit: %s",

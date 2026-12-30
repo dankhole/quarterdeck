@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
@@ -18,6 +18,7 @@ import {
 	writeFakeInvocationReceipt,
 } from "../../../scripts/agent-lab/fake-invocation-receipt";
 import { getRuntimeDetailTerminalTaskId, type RuntimeTaskSessionSummary } from "../../../src/core/api/task-session";
+import { getDiagnosticInstancesRootPath } from "../../../src/diagnostics/runtime-instance";
 import { discoverRuntimeOwner } from "../../../src/server/runtime-ownership";
 
 vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({ DesktopLabDriver: vi.fn() }));
@@ -52,6 +53,14 @@ type Fault =
 	| "early-hook"
 	| "early-completion"
 	| "completion-before-quit"
+	| "missing-session-query-veto"
+	| "wrong-session-query-pid"
+	| "missing-system-shutdown-request"
+	| "ordinary-quit-request"
+	| "only-system-shutdown-completed"
+	| "wrong-system-shutdown-generation"
+	| "wrong-system-shutdown-app"
+	| "stale-system-shutdown-request"
 	| "prompt-replay"
 	| "held-replay"
 	| "extra-invocation"
@@ -68,6 +77,72 @@ type Fault =
 	| "surviving-shell"
 	| "reused-pid"
 	| "launch";
+
+const desktopInstanceId = "b7f7bfac-68f3-40df-aa9e-b87b4e1cd45f";
+const generation = (cycle: number) => `84120906-8e90-4391-a144-6fdb753b642${cycle}`;
+
+async function publishSystemShutdownJournal(appPid: number, cycle: number, fault?: Fault) {
+	if (fault === "missing-system-shutdown-request") return;
+	const directory = join(getDiagnosticInstancesRootPath(root), desktopInstanceId);
+	const journal = join(directory, "journal");
+	await mkdir(journal, { recursive: true });
+	await writeFile(
+		join(directory, "runtime.json"),
+		JSON.stringify({
+			version: 1,
+			processKind: "desktop",
+			runtimeInstanceId: desktopInstanceId,
+			status: "ready",
+			pid: fault === "wrong-system-shutdown-app" ? appPid - 1 : appPid,
+			host: null,
+			port: null,
+			quarterdeckVersion: "1.0.0",
+			nodeMajorVersion: 24,
+			platform: "windows",
+			startedAt: new Date().toISOString(),
+			readyAt: null,
+			stoppedAt: null,
+			diagnosticToken: "synthetic-token-not-for-export-000000",
+			journalDirectory: journal,
+			failure: null,
+		}),
+	);
+	await writeFile(
+		join(journal, "records-000001.jsonl"),
+		`${JSON.stringify({
+			version: 1,
+			id: `${desktopInstanceId}:3`,
+			sequence: 3,
+			timestamp: fault === "stale-system-shutdown-request" ? 1 : Date.now(),
+			monotonicOffsetMs: 15,
+			runtimeInstanceId: desktopInstanceId,
+			source: "runtime",
+			kind: "event",
+			level: "info",
+			name: "desktop.shutdown",
+			context: { operationId: desktopInstanceId, requestId: "not-for-export" },
+			payload: {
+				event: {
+					kind: "shutdown",
+					phase: fault === "only-system-shutdown-completed" ? "completed" : "requested",
+					intent: fault === "ordinary-quit-request" ? "quit" : "system_shutdown",
+				},
+				state: {
+					surface: "product",
+					quitting: false,
+					window: { present: true, visible: false, focused: false },
+					runtime: {
+						phase: "ready",
+						helperPid: appPid + 1,
+						generation: generation(fault === "wrong-system-shutdown-generation" ? cycle - 1 : cycle),
+						ownership: "owned",
+					},
+					update: { phase: "disabled", pending: false },
+				},
+			},
+		})}\n`,
+	);
+}
 
 async function scenario(fault?: Fault) {
 	const fixture = {
@@ -112,7 +187,7 @@ async function scenario(fault?: Fault) {
 				appPid,
 				helperPid,
 				phase: stopped ? "stopped" : "ready",
-				generation: `generation-${cycle}`,
+				generation: generation(cycle),
 				runtimeOrigin: null,
 			}),
 		);
@@ -123,8 +198,8 @@ async function scenario(fault?: Fault) {
 				claim: {
 					purpose: "runtime",
 					canonicalStateHome: root,
-					generation: `generation-${cycle}`,
-					previousGeneration: cycle ? `generation-${cycle - 1}` : null,
+					generation: generation(cycle),
+					previousGeneration: cycle ? generation(cycle - 1) : null,
 					process: { pid: base() + 1 },
 				},
 				processState: stopped ? "dead" : "live",
@@ -317,7 +392,7 @@ async function scenario(fault?: Fault) {
 					return { receipt: () => 128, dispose: vi.fn() };
 				},
 			},
-			stop: async (_failure: unknown, via?: "window_close") => {
+			stop: async (_failure: unknown, via?: "window_close" | "query_session_end") => {
 				expect(seen.size).toBe(2);
 				expect(working.size).toBe(held ? 0 : 2);
 				stops.push(via ?? (held ? "in-flight-quit" : "quit"));
@@ -338,11 +413,25 @@ async function scenario(fault?: Fault) {
 				}
 				current.manifest.status = "stopped";
 				current.manifest.shutdown = {
-					gracefulQuit: { attempted: true, outcome: "sdk_close_completed", via },
+					gracefulQuit: {
+						attempted: true,
+						outcome: "sdk_close_completed",
+						via,
+						...(via === "query_session_end" &&
+							fault !== "missing-session-query-veto" && {
+								sessionQuery: {
+									delivery: "injected_win32_window_message",
+									message: "WM_QUERYENDSESSION",
+									targetPid: fault === "wrong-session-query-pid" ? base() - 1 : base(),
+									result: "vetoed",
+								},
+							}),
+					},
 					fallbackUsed: fault === "fallback",
 					remainingBeforeFallback: [],
 				};
 				await publish(current);
+				if (via === "query_session_end") await publishSystemShutdownJournal(base(), cycle, fault);
 			},
 		} as unknown as DesktopLabDriver;
 		return driver;
@@ -370,13 +459,33 @@ describe("hidden Windows two-chat cold starts", () => {
 		const test = await scenario();
 		await test.run();
 		expect(test.transfer).toHaveBeenCalledTimes(4);
-		expect(test.stops).toEqual(["window_close", "quit", "quit", "in-flight-quit", "quit"]);
+		expect(test.stops).toEqual(["window_close", "query_session_end", "quit", "in-flight-quit", "quit"]);
 		expect(test.commands.filter((command) => command.startsWith("/new-turn"))).toHaveLength(8);
 		const quit = JSON.parse(await readFile(join(root, "windows-task-relaunch-1-shutdown.json"), "utf8"));
+		expect(quit.manifest.shutdown.gracefulQuit).toMatchObject({
+			via: "query_session_end",
+			sessionQuery: {
+				delivery: "injected_win32_window_message",
+				message: "WM_QUERYENDSESSION",
+				targetPid: 1010,
+				result: "vetoed",
+			},
+		});
+		expect(quit.systemShutdownRequest).toEqual({
+			name: "desktop.shutdown",
+			phase: "requested",
+			intent: "system_shutdown",
+			desktopInstanceId,
+			sequence: 3,
+			appPid: 1010,
+			helperPid: 1011,
+			generation: generation(1),
+		});
 		expect(quit.handoff).toHaveLength(2);
 		expect(quit.invocations).toEqual({ prior: 2, unseen: 2, total: 4 });
 		const final = JSON.parse(await readFile(join(root, "windows-task-relaunch-4-shutdown.json"), "utf8"));
 		expect(final.invocations).toEqual({ prior: 8, unseen: 2, total: 10 });
+		expect(final.systemShutdownRequest).toBeUndefined();
 		expect(quit.workspaceShell).toMatchObject({
 			taskId: "1",
 			pid: 1016,
@@ -418,6 +527,14 @@ describe("hidden Windows two-chat cold starts", () => {
 		["surviving-shell", "exit of the exact workspace shell", 1],
 		["fallback", "confirmed graceful Windows shutdown", 0],
 		["unreleased", "stopped runtime owner", 0],
+		["missing-session-query-veto", "without a synchronous WM_QUERYENDSESSION veto", 1],
+		["wrong-session-query-pid", "without a synchronous WM_QUERYENDSESSION veto", 1],
+		["missing-system-shutdown-request", "without a desktop.shutdown system_shutdown request", 1],
+		["ordinary-quit-request", "without a desktop.shutdown system_shutdown request", 1],
+		["only-system-shutdown-completed", "without a desktop.shutdown system_shutdown request", 1],
+		["wrong-system-shutdown-generation", "without a desktop.shutdown system_shutdown request", 1],
+		["wrong-system-shutdown-app", "without a desktop.shutdown system_shutdown request", 1],
+		["stale-system-shutdown-request", "without a desktop.shutdown system_shutdown request", 1],
 		["stale-hook", "reused work evidence", 2],
 		["manual", "manual session recovery", 1],
 		["launch", "SDK rejected launch", 1],

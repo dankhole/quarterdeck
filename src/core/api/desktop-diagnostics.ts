@@ -75,6 +75,7 @@ export const desktopDiagnosticEventSchema = z.discriminatedUnion("kind", [
 				])
 				.optional(),
 			environmentSource: z.enum(["inherited", "login-shell", "fallback"]).optional(),
+			windowsShutdownOrderConfigured: z.boolean().optional(),
 			durationMs: z.number().nonnegative().max(86_400_000).optional(),
 		})
 		.strict(),
@@ -108,7 +109,7 @@ export const desktopDiagnosticEventSchema = z.discriminatedUnion("kind", [
 		.object({
 			kind: z.literal("shutdown"),
 			phase: z.enum(["requested", "completed", "cancelled", "failed"]),
-			intent: z.enum(["quit", "update", "retry"]).optional(),
+			intent: z.enum(["quit", "update", "retry", "system_shutdown"]).optional(),
 			exitMode: z.enum(["clean", "forced_unconfirmed"]).optional(),
 			outcome: runtimeShutdownOutcomeSchema.optional(),
 		})

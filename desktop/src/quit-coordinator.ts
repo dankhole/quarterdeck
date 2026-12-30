@@ -3,7 +3,8 @@ import type { RuntimeShutdownOutcome } from "../../src/core/api/runtime-shutdown
 import type { DesktopQuitPreflightResponse } from "../../src/shared/desktop-bridge-contract.js";
 
 export type DesktopSessionConfirmationReason = "restart" | "update";
-export type DesktopQuitReason = "quit" | DesktopSessionConfirmationReason;
+export type DesktopCloseReason = "quit" | "system_shutdown";
+export type DesktopQuitReason = DesktopCloseReason | DesktopSessionConfirmationReason;
 export type DesktopQuitResult = { kind: "clean" } | { kind: "forced"; cleanup: "unconfirmed" } | { kind: "cancelled" };
 export type DesktopQuitSummary = Extract<DesktopControlResultMessage["result"], { method: "get-quit-summary" }>;
 
@@ -46,10 +47,16 @@ export class DesktopQuitCoordinator {
 	}
 
 	request(reason: DesktopQuitReason, commitCleanUpdate?: () => Promise<void>): Promise<DesktopQuitResult> {
-		// An update owns a distinct clean-only transaction. Another transition cannot borrow its result or commit.
-		if (this.pending && (reason === "update" || this.pendingReason === "update"))
+		// Update and Windows shutdown cannot borrow another transition's approval or commit.
+		if (
+			this.pending &&
+			(reason === "update" ||
+				this.pendingReason === "update" ||
+				(this.pendingReason !== reason &&
+					(reason === "system_shutdown" || this.pendingReason === "system_shutdown")))
+		)
 			return Promise.resolve({ kind: "cancelled" });
-		if (reason === "quit") this.normalQuitPending = true;
+		if (reason === "quit" || reason === "system_shutdown") this.normalQuitPending = true;
 		if (this.pending) return this.pending;
 		this.pendingReason = reason;
 		this.pending = this.perform(reason)
@@ -77,7 +84,7 @@ export class DesktopQuitCoordinator {
 			})
 			.catch(async () => {
 				try {
-					await this.options.inform("shutdown_incomplete");
+					if (reason !== "system_shutdown") await this.options.inform("shutdown_incomplete");
 				} catch {
 					/* Presentation cannot authorize exit. */
 				}
@@ -97,10 +104,11 @@ export class DesktopQuitCoordinator {
 
 	private async perform(reason: DesktopQuitReason): Promise<DesktopQuitResult> {
 		const cleanup = this.options.cleanupState();
+		const closing = reason === "quit" || reason === "system_shutdown";
 		if (this.options.needsFrontendPreflight()) {
 			const frontend = await this.options.preflight(reason);
 			if (!frontend) {
-				await this.options.inform("frontend_unavailable");
+				if (reason !== "system_shutdown") await this.options.inform("frontend_unavailable");
 				return { kind: "cancelled" };
 			}
 			if (frontend.decision !== "ready") return { kind: "cancelled" };
@@ -109,7 +117,7 @@ export class DesktopQuitCoordinator {
 		// ordinary Quit has no runtime to stop. Never turn that into a cleanup
 		// receipt for the earlier run or permission to replace the installation.
 		if (cleanup === "recovery_refused") {
-			if (reason !== "quit" || !(await this.sealFrontend(reason))) return { kind: "cancelled" };
+			if (!closing || !(await this.sealFrontend(reason))) return { kind: "cancelled" };
 			this.options.onStopping(true);
 			return this.options.cleanupState() === "recovery_refused" ? { kind: "clean" } : { kind: "cancelled" };
 		}
@@ -117,8 +125,8 @@ export class DesktopQuitCoordinator {
 			if (reason === "quit") return await this.forceQuit();
 			return { kind: "cancelled" };
 		}
-		// Ordinary Quit needs no advisory summary; stop owns authoritative cleanup and custody checks.
-		if (reason !== "quit" && cleanup === "running") {
+		// Closing needs no advisory summary; stop owns authoritative cleanup and custody checks.
+		if (!closing && cleanup === "running") {
 			const summary = await this.options.getSummary();
 			if (!summary) {
 				await this.options.inform("runtime_unavailable");
@@ -142,7 +150,7 @@ export class DesktopQuitCoordinator {
 		}
 		// Startup may have refused prior custody while Quit was waiting for the
 		// helper to exit. This closes only the startup screen, never an update.
-		if (reason === "quit" && this.options.cleanupState() === "recovery_refused") {
+		if (closing && this.options.cleanupState() === "recovery_refused") {
 			if (!(await this.ensureSeal(reason)) || this.options.cleanupState() !== "recovery_refused")
 				return { kind: "cancelled" };
 			return { kind: "clean" };
@@ -151,7 +159,9 @@ export class DesktopQuitCoordinator {
 		// Never turn a timeout into an invitation to abandon the helper.
 		if (reason === "quit" && !outcome.reasons.includes("deadline") && this.canForceQuit())
 			return await this.forceQuit();
-		await this.options.inform("shutdown_incomplete");
+		// Windows owns its shutdown UI. Do not open a second modal that can
+		// stall sign-out indefinitely, or authorize an unconfirmed exit ourselves.
+		if (reason !== "system_shutdown") await this.options.inform("shutdown_incomplete");
 		return { kind: "cancelled" };
 	}
 

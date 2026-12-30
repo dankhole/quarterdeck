@@ -50,7 +50,7 @@ import { DesktopMarkdownWindows } from "./markdown-windows.js";
 import { desktopMenuTemplate } from "./native-menus.js";
 import { DesktopNotifications } from "./notifications.js";
 import { proxyRuntimeRequest } from "./protocol-proxy.js";
-import { DesktopQuitCoordinator } from "./quit-coordinator.js";
+import { type DesktopCloseReason, DesktopQuitCoordinator } from "./quit-coordinator.js";
 import {
 	type ApprovedRenderer,
 	DESKTOP_BOOTSTRAP_CHANNEL,
@@ -106,6 +106,7 @@ async function launchDesktop(
 	appIdentity: DesktopLaunchAppIdentity | null,
 	{ installation, admission }: DesktopInstallationPreflight,
 	closeInstallationProgress: () => void,
+	windowsShutdownOrderConfigured: boolean | undefined,
 ): Promise<void> {
 	if (process.platform === "win32") app.setAppUserModelId(desktopApplicationBundleId);
 	const showWindow = launch.lab?.showWindow ?? true;
@@ -803,41 +804,59 @@ async function launchDesktop(
 			launchRequests.deliver();
 		}
 	};
-	const requestQuit = async (): Promise<boolean> => {
-		if (!coordinator || stopping || quitRequestPending || updates?.isBusy()) return false;
-		// Provisional navigation temporarily clears document authority; no lifecycle action may use that gap.
-		if (recovering || supervisor?.isRecoveryRunning()) return false;
-		if (navigating || reloading || ((refreshing || starting) && loadedGeneration !== null)) {
-			await dialogs.inform("frontend_unavailable");
+	const requestQuit = async (reason: DesktopCloseReason): Promise<boolean> => {
+		const systemShutdown = reason === "system_shutdown";
+		if (systemShutdown) record({ kind: "shutdown", phase: "requested", intent: reason });
+		const refuse = (): false => {
+			if (systemShutdown) record({ kind: "shutdown", phase: "cancelled", intent: reason });
 			return false;
+		};
+		if (!coordinator || stopping || quitRequestPending || updates?.isBusy()) return refuse();
+		// Provisional navigation temporarily clears document authority; no lifecycle action may use that gap.
+		if (recovering || supervisor?.isRecoveryRunning() || (systemShutdown && coordinator.isPending())) return refuse();
+		if (navigating || reloading || ((refreshing || starting) && loadedGeneration !== null)) {
+			if (!systemShutdown) await dialogs.inform("frontend_unavailable");
+			return refuse();
 		}
 		quitRequestPending = true;
 		try {
 			if (markdownWindows && !(await markdownWindows.beginQuit())) return false;
 			// The document prompt can run while the board is finishing a navigation or recovery.
 			if (stopping || recovering || supervisor?.isRecoveryRunning() || navigating || reloading) return false;
-			record({ kind: "shutdown", phase: "requested", intent: "quit" });
-			const result = await coordinator.request("quit");
+			if (!systemShutdown) record({ kind: "shutdown", phase: "requested", intent: reason });
+			const result = await coordinator.request(reason);
 			if (result.kind === "cancelled") {
 				retainStoppedBoard();
 				// Startup may have unwound while the shutdown refusal dialog was open.
 				if (surface === "starting" && !starting && !preparation && !refreshing && !navigating)
 					await showSurface("startup_failed").catch(() => undefined);
-				record({ kind: "shutdown", phase: "cancelled", intent: "quit" });
-				// Markdown cancellation returns earlier. The board may now be showing a blocked draft review.
-				restoreWindow();
+				if (!systemShutdown) {
+					record({ kind: "shutdown", phase: "cancelled", intent: reason });
+					// On ordinary Quit, bring a blocked draft review back into view.
+					restoreWindow();
+				}
 				return false;
 			}
 			stopping = true;
 			markdownWindows?.commitQuit();
 			shutdownConfirmed = true;
 			rebuildMenu();
+			if (systemShutdown) {
+				// Finalization runs before the coordinator's last seal check. Record the
+				// exit decision only after that check, without awaiting a journal write.
+				try {
+					record({ kind: "shutdown", phase: "completed", intent: reason, exitMode: "clean" });
+				} catch {
+					/* Evidence cannot veto a verified exit. */
+				}
+			}
 			return true;
 		} finally {
 			quitRequestPending = false;
 			if (!shutdownConfirmed) {
 				coordinator.cancelNormalQuit();
 				markdownWindows?.cancelQuit();
+				if (systemShutdown) record({ kind: "shutdown", phase: "cancelled", intent: reason });
 				rebuildMenu();
 				launchRequests.deliver();
 			}
@@ -879,8 +898,8 @@ async function launchDesktop(
 		)
 			restoreWindow();
 	});
-	const guardedQuit = (): void => {
-		void requestQuit()
+	const guardedQuit = (reason: DesktopCloseReason = "quit"): void => {
+		void requestQuit(reason)
 			.then((allowed) => {
 				if (allowed) app.quit();
 			})
@@ -1076,7 +1095,10 @@ async function launchDesktop(
 				? supervisor.canForceQuit()
 				: environmentCleanupUnconfirmed || (supervisor?.canForceQuit() ?? false),
 		preflight: async (reason, seal) =>
-			(await commands?.requestPreflight(reason === "restart" ? "reload" : reason, seal)) ?? null,
+			(await commands?.requestPreflight(
+				reason === "restart" ? "reload" : reason === "system_shutdown" ? "quit" : reason,
+				seal,
+			)) ?? null,
 		isSealValid: (response) => commands?.isSealValid(response) ?? false,
 		releasePreflight: () => commands?.releasePreflight(),
 		getSummary: async () => {
@@ -1108,12 +1130,13 @@ async function launchDesktop(
 			// the coordinator's final seal check, not between approval and app.quit().
 			if (reason !== "restart" || coordinator?.isNormalQuitPending()) await clearRuntime();
 			try {
-				record({
-					kind: "shutdown",
-					phase: "completed",
-					intent: reason === "restart" ? "retry" : reason,
-					exitMode: result.kind === "clean" ? "clean" : "forced_unconfirmed",
-				});
+				if (reason !== "system_shutdown")
+					record({
+						kind: "shutdown",
+						phase: "completed",
+						intent: reason === "restart" ? "retry" : reason,
+						exitMode: result.kind === "clean" ? "clean" : "forced_unconfirmed",
+					});
 				await flushEvidence();
 			} catch {
 				/* Evidence cannot reverse verified process cleanup. */
@@ -1253,7 +1276,7 @@ async function launchDesktop(
 					},
 				}),
 			});
-			record({ kind: "startup", phase: "configured" });
+			record({ kind: "startup", phase: "configured", windowsShutdownOrderConfigured });
 			record({ kind: "lifecycle", action: "window_created" });
 			const exportAction = createDesktopDiagnosticExporter({
 				stateHome: launch.stateHome,
@@ -1395,13 +1418,24 @@ if (launchConfig) {
 		try {
 			const { appIdentity, installation } = await prepareDesktopInstallation(launchConfig);
 			const selected = installation.installation;
+			let windowsShutdownOrderConfigured: boolean | undefined;
 			if (selected?.physicalAppPath) {
 				// Even the progress renderer must not start before the inherited
 				// descriptor has been restricted to explicit helper handoffs.
-				await isolateWindowsAdmission(selected.physicalAppPath, selected.windowsAdmissionIsolationSha256, 198);
+				windowsShutdownOrderConfigured = await isolateWindowsAdmission(
+					selected.physicalAppPath,
+					selected.windowsAdmissionIsolationSha256,
+					198,
+				);
 				if (!launchConfig.synthetic) closeProgress = showInstallationProgress();
 			}
-			void launchDesktop(launchConfig, appIdentity, installation, closeProgress).catch((error: unknown) => {
+			void launchDesktop(
+				launchConfig,
+				appIdentity,
+				installation,
+				closeProgress,
+				windowsShutdownOrderConfigured,
+			).catch((error: unknown) => {
 				closeProgress();
 				refuseDesktopLaunch(error);
 			});

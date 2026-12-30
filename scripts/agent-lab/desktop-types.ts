@@ -44,7 +44,14 @@ export interface DesktopLabShutdownEvidence {
 	gracefulQuit: {
 		attempted: boolean;
 		outcome: "not_attempted" | "sdk_close_completed" | "unconfirmed";
-		via?: "window_close";
+		via?: "window_close" | "query_session_end";
+		/** A single injected native message, not an OS logoff or shutdown sequence. */
+		sessionQuery?: {
+			delivery: "injected_win32_window_message";
+			message: "WM_QUERYENDSESSION";
+			targetPid: number;
+			result: "vetoed";
+		};
 	};
 	/** Null means process inspection could not confirm the pre-fallback forest. */
 	remainingBeforeFallback: DesktopLabProcess[] | null;

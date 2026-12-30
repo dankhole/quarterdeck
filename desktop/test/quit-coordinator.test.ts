@@ -37,6 +37,66 @@ function fixture(overrides: Partial<DesktopQuitOptions> = {}) {
 }
 
 describe("native quit and runtime restart lease", () => {
+	it("handles Windows session end through sealed, clean Quit without prompting about sessions", async () => {
+		const { owner, options } = fixture();
+		expect(await owner.request("system_shutdown")).toEqual({ kind: "clean" });
+		expect(options.preflight).toHaveBeenNthCalledWith(1, "system_shutdown");
+		expect(options.preflight).toHaveBeenNthCalledWith(2, "system_shutdown", true);
+		expect(options.stop).toHaveBeenCalledOnce();
+		expect(options.confirmSessions).not.toHaveBeenCalled();
+		expect(options.confirmUnconfirmedExit).not.toHaveBeenCalled();
+	});
+	it("does not turn an in-flight Restart confirmation into a Windows shutdown approval", async () => {
+		let approve!: (value: boolean) => void;
+		const confirm = new Promise<boolean>((resolve) => {
+			approve = resolve;
+		});
+		const { owner, options } = fixture({ confirmSessions: vi.fn(() => confirm) });
+		const restart = owner.request("restart");
+		await vi.waitFor(() => expect(options.confirmSessions).toHaveBeenCalledOnce());
+		expect(await owner.request("system_shutdown")).toEqual({ kind: "cancelled" });
+		expect(owner.isNormalQuitPending()).toBe(false);
+		expect(options.stop).not.toHaveBeenCalled();
+		expect(options.releasePreflight).not.toHaveBeenCalled();
+		approve(true);
+		expect(await restart).toEqual({ kind: "clean" });
+		expect(options.stop).toHaveBeenCalledOnce();
+	});
+	it.each([
+		[DIRTY, READY],
+		[READY, DIRTY],
+		[READY, null],
+	] as const)("keeps the runtime alive if Windows shutdown cannot seal drafts", async (initial, sealed) => {
+		const { owner, options } = fixture({ preflight: vi.fn(async (_, seal) => (seal ? sealed : initial)) });
+		expect(await owner.request("system_shutdown")).toEqual({ kind: "cancelled" });
+		expect(options.stop).not.toHaveBeenCalled();
+		expect(options.inform).not.toHaveBeenCalled();
+		expect(options.releasePreflight).toHaveBeenCalledOnce();
+	});
+	it.each(["already_unconfirmed", "incomplete", "failed"] as const)(
+		"never opens a Force Quit or cleanup modal on Windows session end (%s)",
+		async (mode) => {
+			const { owner, options } = fixture({
+				cleanupState: () => (mode === "already_unconfirmed" ? "unconfirmed" : "running"),
+				canForceQuit: () => true,
+				stop: vi.fn<DesktopQuitOptions["stop"]>(async () => {
+					if (mode === "failed") throw new Error("cleanup error");
+					return {
+						status: "incomplete",
+						safeToExit: false,
+						safeToReleaseOwnership: false,
+						reasons: ["processes_unconfirmed"],
+					};
+				}),
+				finalize: vi.fn(),
+			});
+			expect(await owner.request("system_shutdown")).toEqual({ kind: "cancelled" });
+			expect(options.confirmUnconfirmedExit).not.toHaveBeenCalled();
+			expect(options.inform).not.toHaveBeenCalled();
+			expect(options.finalize).not.toHaveBeenCalled();
+			expect(options.releasePreflight).toHaveBeenCalledOnce();
+		},
+	);
 	it.each([
 		{ method: "get-quit-summary", owned: true, liveProcessCount: 3, pendingLaunches: false },
 		{ method: "get-quit-summary", owned: true, liveProcessCount: 0, pendingLaunches: true },
