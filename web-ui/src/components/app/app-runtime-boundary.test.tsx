@@ -28,7 +28,7 @@ describe("AppRuntimeBoundary", () => {
 			currentProjectId: "project-1",
 			createTaskBranchOptions: [{ value: "main", label: "main" }],
 			defaultTaskBranchRef: "main",
-			fallbackTaskAgentId: "codex",
+			agentConfig: { selectedAgentId: "codex", agents: [] },
 		});
 		useEffect(() => unmount, []);
 		return <textarea aria-label="Draft prompt" defaultValue="Local editor state" />;

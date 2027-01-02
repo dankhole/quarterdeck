@@ -7,6 +7,7 @@ import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import type { RuntimeCodexOptions, RuntimePiOptions } from "@/runtime/types";
 import { findCardSelection, updateTask } from "@/state/board-state";
 import { LocalStorageKey } from "@/storage/local-storage-store";
+import { createTestAgentDef } from "@/test-utils/runtime-config-factory";
 import type { BoardCard, BoardData, TaskImage } from "@/types";
 
 function createTask(taskId: string, prompt: string, createdAt: number, overrides: Partial<BoardCard> = {}): BoardCard {
@@ -107,8 +108,10 @@ function HookHarness({
 		defaultUseWorktree,
 		folderOnly,
 		readOnly,
-		fallbackTaskAgentId,
-		availableTaskAgentIds,
+		agentConfig: {
+			selectedAgentId: fallbackTaskAgentId,
+			agents: (availableTaskAgentIds ?? []).map((id) => createTestAgentDef(id)),
+		},
 		setSelectedTaskId,
 		startAcceptedTaskEdit,
 		submitTaskPromptEdit:
@@ -863,7 +866,29 @@ describe("useTaskEditor", () => {
 		expect(window.localStorage.getItem(LocalStorageKey.TaskCreateLastAgentId)).toBeNull();
 	});
 
-	it("falls back to the fallback agent when the remembered agent is unavailable", async () => {
+	it("keeps Pi in the new-task picker when discovery finds no agents and setup selected Codex", async () => {
+		let latestSnapshot: HookSnapshot | null = null;
+		window.localStorage.setItem(LocalStorageKey.TaskCreateLastAgentId, "pi");
+		await act(async () =>
+			root.render(
+				<HookHarness
+					initialBoard={createBoard()}
+					fallbackTaskAgentId="codex"
+					availableTaskAgentIds={[]}
+					onSnapshot={(snapshot) => {
+						latestSnapshot = snapshot;
+					}}
+				/>,
+			),
+		);
+		await act(async () => {
+			requireSnapshot(latestSnapshot).handleOpenCreateTask();
+		});
+		expect(requireSnapshot(latestSnapshot).newTaskAgentId).toBe("pi");
+		expect(window.localStorage.getItem(LocalStorageKey.TaskCreateLastAgentId)).toBe("pi");
+	});
+
+	it("falls back to a runnable agent when the remembered agent is unavailable", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
 		window.localStorage.setItem(LocalStorageKey.TaskCreateLastAgentId, "codex");
 

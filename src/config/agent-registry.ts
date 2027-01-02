@@ -4,7 +4,13 @@ import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { CODEX_HOOKS_FEATURE_NAME } from "../codex-hooks";
-import type { RuntimeAgentDefinition, RuntimeAgentId, RuntimeCapabilities, RuntimeConfigResponse } from "../core";
+import type {
+	RuntimeAgentAvailabilityReason,
+	RuntimeAgentDefinition,
+	RuntimeAgentId,
+	RuntimeCapabilities,
+	RuntimeConfigResponse,
+} from "../core";
 import {
 	armChildProcessTimeout,
 	type ChildProcessTimeoutGuard,
@@ -42,13 +48,7 @@ interface AgentAvailability {
 	requiredVersion?: string | null;
 }
 
-export type AgentAvailabilityReason =
-	| "installed"
-	| "missing"
-	| "unsupported_version"
-	| "feature_missing"
-	| "probe_timeout"
-	| "probe_failed";
+export type AgentAvailabilityReason = RuntimeAgentAvailabilityReason;
 
 export type AgentAvailabilityProbeKind = "version" | "features";
 
@@ -463,7 +463,7 @@ function evaluateVersionProbeResult(
 			statusMessage:
 				versionResult.reason === "probe_timeout"
 					? `${agentName} availability check timed out. Retry the task.`
-					: `Quarterdeck could not run the ${agentName} version check. Retry the task or verify the CLI runs from this shell.`,
+					: `Quarterdeck could not run the ${agentName} version check. Verify the CLI runs in your terminal and try again.`,
 			reason: versionResult.reason,
 			transient: true,
 		};
@@ -531,7 +531,7 @@ async function resolvePiAvailability(binary: string, timeoutMs?: number): Promis
 			statusMessage:
 				versionResult.reason === "probe_timeout"
 					? "Pi availability check timed out. Retry the task."
-					: "Quarterdeck could not run the Pi version check. Retry the task or verify Pi runs from this shell.",
+					: "Quarterdeck could not run the Pi version check. Verify that pi --version works in your terminal and try again.",
 			reason: versionResult.reason,
 			transient: true,
 		};
@@ -731,7 +731,7 @@ async function computeAgentAvailability(
 		const result: AgentAvailability = {
 			installed: false,
 			status: "missing",
-			statusMessage: `${getRuntimeLaunchSupportedAgentCatalog().find((entry) => entry.id === agentId)?.label ?? agentId} was not found on Quarterdeck's PATH. Install the CLI or choose another agent.`,
+			statusMessage: `${getRuntimeLaunchSupportedAgentCatalog().find((entry) => entry.id === agentId)?.label ?? agentId} was not found on Quarterdeck's PATH.`,
 			reason: "missing",
 			transient: false,
 		};
@@ -773,7 +773,7 @@ async function computeAgentAvailability(
 					statusMessage:
 						featureResult.reason === "probe_timeout"
 							? "Codex native-hook availability check timed out. Retry the task."
-							: "Quarterdeck could not run the Codex native-hook check. Retry the task or verify Codex runs from this shell.",
+							: "Quarterdeck could not run the Codex native-hook check. Verify Codex runs in your terminal and try again.",
 					reason: featureResult.reason,
 					transient: true,
 				};
@@ -940,6 +940,7 @@ async function getCuratedDefinitions(
 				command,
 				defaultArgs,
 				status: availability.status,
+				availabilityReason: availability.reason,
 				statusMessage: availability.statusMessage,
 				detectedVersion: availability.detectedVersion ?? null,
 				requiredVersion: availability.requiredVersion ?? null,

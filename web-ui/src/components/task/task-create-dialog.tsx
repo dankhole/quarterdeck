@@ -23,6 +23,7 @@ import { FloatingLabel } from "@/components/ui/floating-field";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { useTaskCreateDialog } from "@/hooks/board/use-task-create-dialog";
+import { useRememberedTaskAgentId } from "@/hooks/settings/use-remembered-task-agent";
 import type {
 	RuntimeAgentDefinition,
 	RuntimeAgentId,
@@ -33,6 +34,7 @@ import type {
 import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskImage } from "@/types";
 import { isMacPlatform, pasteShortcutLabel } from "@/utils/platform";
+import { getTaskAgentShortLabel } from "@/utils/task-agent-display";
 
 const CLASSIC_GROUP = "min-w-0 shrink-0 space-y-2 rounded-[10px] border border-border bg-dialog-section px-3.5 py-3";
 const CLASSIC_FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1");
@@ -167,6 +169,12 @@ export function TaskCreateDialog({
 	requireExplicitBaseRef?: boolean;
 }): ReactElement {
 	const classic = useClassicStyle();
+	const savedAgentId = useRememberedTaskAgentId();
+	const showingAlternative =
+		savedAgentId &&
+		savedAgentId !== agentId &&
+		agentOptions.some((agent) => agent.id === savedAgentId && !agent.installed) &&
+		agentOptions.some((agent) => agent.id === agentId && agent.installed);
 	const pickerClass = classic ? undefined : "kb-floating-field kb-floating-picker relative min-w-0";
 	const labelClass = classic ? CLASSIC_FIELD_LABEL : "kb-floating-label";
 	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-4";
@@ -347,6 +355,12 @@ export function TaskCreateDialog({
 									onValueChange={onClaudeOptionsChange}
 									portalContainer={dropdownPortalContainer}
 								/>
+							) : null}
+							{showingAlternative ? (
+								<p role="status" className="col-span-full m-0 text-sm text-readable-status-orange">
+									{getTaskAgentShortLabel(savedAgentId)} is unavailable. This task will use{" "}
+									{getTaskAgentShortLabel(agentId)}. Your saved choice hasn’t changed.
+								</p>
 							) : null}
 						</section>
 						{!folderOnly && (

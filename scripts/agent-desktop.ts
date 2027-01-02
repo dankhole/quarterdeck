@@ -42,6 +42,10 @@ program
 		"Check two live fake tasks across hidden Windows Close, Quit, and Quit during automatic resume, relaunching after each",
 	)
 	.option("--session-recovery", "Check explicit acknowledgement after isolated unclean startup; requires --no-agent")
+	.option(
+		"--agent-discovery-recovery",
+		"Check saved Pi choice across failed discovery and refresh on hidden macOS; requires --no-agent",
+	)
 	.option("--provider <mode>", "Provider mode: fake, real-codex, or real-claude", "fake")
 	.option("--json", "Print artifact references as JSON")
 	.action(
@@ -55,6 +59,7 @@ program
 			fakePi?: boolean;
 			mainLoss?: boolean;
 			sessionRecovery?: boolean;
+			agentDiscoveryRecovery?: boolean;
 			windowsTerminalFocus?: boolean;
 			windowsTaskRelaunch?: boolean;
 			npmLaunch?: boolean;
@@ -80,6 +85,7 @@ program
 				fakePi: options.fakePi,
 				mainLoss: options.mainLoss,
 				sessionRecovery: options.sessionRecovery,
+				agentDiscoveryRecovery: options.agentDiscoveryRecovery,
 				windowsTerminalFocus: options.windowsTerminalFocus,
 				windowsTaskRelaunch: options.windowsTaskRelaunch,
 				npmLaunch: options.npmLaunch,

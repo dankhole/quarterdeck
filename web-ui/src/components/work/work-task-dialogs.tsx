@@ -19,7 +19,7 @@ import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeAgentId, RuntimeClaudeOptions, RuntimeCodexOptions, RuntimePiOptions } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import type { TaskImage } from "@/types";
-import { resolveTaskAgentFallbackId } from "@/utils/task-agent-display";
+import { resolveTaskAgentChoice } from "@/utils/task-agent-display";
 
 type Projects = readonly RuntimeProjectSummary[];
 type TargetDraft = WorkTaskDraft & { projectId: string };
@@ -225,7 +225,9 @@ function WorkTaskEditor({
 	const requireExplicitBaseRef = requireFallback && !folderOnly;
 	const [prompt, setPrompt] = useState(draft.prompt);
 	const [images, setImages] = useState<TaskImage[]>([]);
-	const [agentId, setAgentId] = useState<RuntimeAgentId>(draft.agent?.agentId ?? resolveTaskAgentFallbackId(config));
+	const [agentId, setAgentId] = useState<RuntimeAgentId>(
+		draft.agent?.agentId ?? resolveTaskAgentChoice(config).effectiveId,
+	);
 	const [claudeOptions, setClaudeOptions] = useState<RuntimeClaudeOptions | undefined>(() =>
 		toRuntimeClaudeOptions(draft.agent?.claudeOptions),
 	);

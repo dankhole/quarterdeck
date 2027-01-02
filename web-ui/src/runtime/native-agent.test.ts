@@ -1,62 +1,48 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
+import { getTaskAgentNavbarHint } from "@/runtime/native-agent";
+import { createSelectedAgentRuntimeConfigResponse, createTestAgentDef } from "@/test-utils/runtime-config-factory";
 
-import { getTaskAgentNavbarHint, isTaskAgentSetupSatisfied } from "@/runtime/native-agent";
-import { createSelectedAgentRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
+const ready = createSelectedAgentRuntimeConfigResponse("codex");
+const missing = createTestAgentDef("codex", { installed: false, configured: true, status: "missing" });
+const fallback = { ownership: "owned", source: "fallback", failureReason: "capture_timeout" } as const;
 
-describe("native-agent helpers", () => {
-	it("treats selected agent as task-ready when agent is installed", () => {
+describe("runtime environment hint", () => {
+	it("stays quiet while loading, navigating or ready", () => {
+		expect(getTaskAgentNavbarHint(null)).toBeUndefined();
+		expect(getTaskAgentNavbarHint(ready)).toBeUndefined();
 		expect(
-			isTaskAgentSetupSatisfied(
-				createSelectedAgentRuntimeConfigResponse("claude", {
-					detectedCommands: ["claude", "codex"],
-				}),
-			),
-		).toBe(true);
-		expect(isTaskAgentSetupSatisfied(null)).toBeNull();
-	});
-
-	it("does not show the navbar setup hint when agent is configured", () => {
-		expect(
-			getTaskAgentNavbarHint(
-				createSelectedAgentRuntimeConfigResponse("claude", {
-					detectedCommands: ["claude", "codex"],
-				}),
-			),
+			getTaskAgentNavbarHint({ ...ready, agents: [missing] }, { shouldUseNavigationPath: true }),
 		).toBeUndefined();
 	});
-
-	it("shows the navbar setup hint when no task agent path is ready", () => {
-		const config = createSelectedAgentRuntimeConfigResponse("claude", {
-			detectedCommands: ["claude", "codex"],
+	it("names the unavailable selection without implying the settings disappeared", () => {
+		expect(getTaskAgentNavbarHint({ ...ready, agents: [missing] })).toBe("Codex unavailable");
+		expect(getTaskAgentNavbarHint({ ...ready, agents: [missing, createTestAgentDef("claude")] })).toBe(
+			"Codex unavailable",
+		);
+		expect(getTaskAgentNavbarHint({ ...ready, agents: [{ ...missing, status: "upgrade_required" }] })).toBe(
+			"Codex version unsupported",
+		);
+		expect(getTaskAgentNavbarHint({ ...ready, agents: [] })).toBe("No agents available");
+	});
+	it("checks the remembered new-task choice before the setup fallback", () => {
+		const config = { ...ready, agents: [missing, createTestAgentDef("pi", { configured: false })] };
+		expect(getTaskAgentNavbarHint(config, { rememberedAgentId: "pi" })).toBeUndefined();
+		const piUnavailable = {
+			...ready,
 			agents: [
-				{
-					id: "claude",
-					label: "Claude Code",
-					binary: "claude",
-					command: "claude",
-					defaultArgs: [],
-					status: "missing",
-					statusMessage: null,
-					installed: false,
-					configured: true,
-				},
+				...ready.agents,
+				createTestAgentDef("pi", { configured: false, status: "missing", installed: false }),
 			],
-		});
-		expect(getTaskAgentNavbarHint(config)).toBe("No agent configured");
-		expect(
-			getTaskAgentNavbarHint(config, {
-				shouldUseNavigationPath: true,
-			}),
-		).toBeUndefined();
+		};
+		expect(getTaskAgentNavbarHint(piUnavailable, { rememberedAgentId: "pi" })).toBe("Pi unavailable");
 	});
-
-	it("returns false when no launch-supported agents are available", () => {
-		const config = createSelectedAgentRuntimeConfigResponse("claude", {
-			detectedCommands: ["claude", "codex"],
-		});
-		config.agents = [];
-		expect(isTaskAgentSetupSatisfied(config)).toBe(false);
+	it("reports the shell failure even when fallback discovers agents, but not for an attached CLI", () => {
+		expect(getTaskAgentNavbarHint(ready, { environment: fallback })).toBe("Shell import timed out");
+		expect(getTaskAgentNavbarHint(ready, { environment: { ...fallback, failureReason: "capture_failed" } })).toBe(
+			"Shell import failed",
+		);
+		expect(getTaskAgentNavbarHint(ready, { environment: { ...fallback, ownership: "attached" } })).toBeUndefined();
 	});
 });

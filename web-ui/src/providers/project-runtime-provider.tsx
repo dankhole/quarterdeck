@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useMemo } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
 import { type UseStartupOnboardingResult, useQuarterdeckAccessGate, useStartupOnboarding } from "@/hooks/project";
-import { isTaskAgentSetupSatisfied } from "@/runtime/native-agent";
 import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
 import type { RuntimeConfigResponse, RuntimeProjectShortcut } from "@/runtime/types";
 import { useRuntimeProjectConfig } from "@/runtime/use-runtime-project-config";
@@ -23,7 +22,6 @@ export interface ProjectRuntimeContextValue {
 	handleCloseStartupOnboardingDialog: UseStartupOnboardingResult["handleCloseStartupOnboardingDialog"];
 	handleSelectOnboardingAgent: UseStartupOnboardingResult["handleSelectOnboardingAgent"];
 	isQuarterdeckAccessBlocked: boolean;
-	isTaskAgentReady: boolean | null;
 	settingsProjectId: string | null;
 	llmConfigured: boolean;
 	isLlmGenerationDisabled: boolean;
@@ -79,7 +77,6 @@ export function ProjectRuntimeProvider({
 		projectId: currentProjectId,
 	});
 
-	const isTaskAgentReady = isTaskAgentSetupSatisfied(runtimeProjectConfig);
 	const {
 		isStartupOnboardingDialogOpen,
 		handleOpenStartupOnboardingDialog,
@@ -89,7 +86,6 @@ export function ProjectRuntimeProvider({
 		currentProjectId,
 		runtimeProjectConfig,
 		isRuntimeProjectConfigLoading,
-		isTaskAgentReady,
 		refreshRuntimeProjectConfig,
 		refreshSettingsRuntimeProjectConfig,
 	});
@@ -160,7 +156,6 @@ export function ProjectRuntimeProvider({
 			handleCloseStartupOnboardingDialog,
 			handleSelectOnboardingAgent,
 			isQuarterdeckAccessBlocked,
-			isTaskAgentReady,
 			settingsProjectId,
 			llmConfigured,
 			isLlmGenerationDisabled,
@@ -188,7 +183,6 @@ export function ProjectRuntimeProvider({
 			handleCloseStartupOnboardingDialog,
 			handleSelectOnboardingAgent,
 			isQuarterdeckAccessBlocked,
-			isTaskAgentReady,
 			settingsProjectId,
 			llmConfigured,
 			isLlmGenerationDisabled,

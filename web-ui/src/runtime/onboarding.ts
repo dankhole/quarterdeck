@@ -1,12 +1,9 @@
+// Agent availability is a runtime condition, not evidence that setup was lost.
 export function shouldShowStartupOnboardingDialog(input: {
 	hasShownOnboardingDialog: boolean;
-	isTaskAgentReady: boolean | null | undefined;
+	waitingForConfig: boolean;
+	override: "open" | "dismissed" | null;
 }): boolean {
-	if (!input.hasShownOnboardingDialog) {
-		return true;
-	}
-	if (input.isTaskAgentReady === null || input.isTaskAgentReady === undefined) {
-		return false;
-	}
-	return input.isTaskAgentReady === false;
+	if (input.waitingForConfig) return false;
+	return input.override === null ? !input.hasShownOnboardingDialog : input.override === "open";
 }

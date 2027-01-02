@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RuntimeSettingsDialog as RuntimeSettingsDialogComponent } from "@/components/settings/runtime-settings-dialog";
 import type { SettingsProject } from "@/components/settings/settings-navigation";
+import { DesktopEnvironmentProvider } from "@/providers/desktop-environment-provider";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest } from "@/runtime/types";
 import { createTestAgentDef, createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
 import { getAppTheme, setAppTheme } from "@/theme/app-theme";
@@ -34,7 +35,11 @@ function RuntimeSettingsDialog({
 }: Omit<ComponentProps<typeof RuntimeSettingsDialogComponent>, "projects"> & {
 	projects?: readonly SettingsProject[];
 }): React.ReactElement | null {
-	return <RuntimeSettingsDialogComponent {...props} projects={projects} />;
+	return (
+		<DesktopEnvironmentProvider>
+			<RuntimeSettingsDialogComponent {...props} projects={projects} />
+		</DesktopEnvironmentProvider>
+	);
 }
 
 vi.mock("@runtime-agent-catalog", async (importOriginal) => ({
@@ -254,6 +259,37 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		await navigateTo("Appearance");
 		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
+	});
+
+	it("opens the environment warning at the affected agent without changing the selection", async () => {
+		const config = createTestRuntimeConfigResponse({
+			selectedAgentId: "codex",
+			agents: [
+				createTestAgentDef("codex", {
+					label: "OpenAI Codex",
+					installed: false,
+					configured: true,
+					status: "missing",
+					statusMessage: "Codex was not found on PATH.",
+				}),
+			],
+		});
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId={null}
+					initialSection="runtime-environment"
+					initialConfig={config}
+					onOpenChange={() => {}}
+				/>,
+			),
+		);
+		expect(document.getElementById("settings-category-heading")?.textContent).toBe("Runtime environment");
+		const page = document.getElementById("settings-page-runtime-environment");
+		expect(page?.textContent).toContain("OpenAI Codex is still selected.");
+		expect(page?.textContent).toContain("Codex was not found on PATH.");
+		expect(saveMock).not.toHaveBeenCalled();
 	});
 
 	it("distinguishes the page-level saves from the main form save", async () => {

@@ -28,31 +28,29 @@ export interface UseDesktopEnvironmentResult {
 	readonly busy: boolean;
 	readonly error: string | null;
 	readonly message: string | null;
+	retryRead: () => void;
 	request: (intent: DesktopEnvironmentIntent) => Promise<void>;
 }
 
 /** Native launch preferences stay separate from the shared runtime configuration. */
-export function useDesktopEnvironment(open: boolean): UseDesktopEnvironmentResult {
+export function useDesktopEnvironment(): UseDesktopEnvironmentResult {
 	const [snapshot, setSnapshot] = useState<DesktopEnvironmentSnapshot | null>(null);
-	const [busy, setBusy] = useState(false);
+	const [busy, setBusy] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [message, setMessage] = useState<string | null>(null);
+	const [readAttempt, setReadAttempt] = useState(0);
 	const epoch = useRef(0);
 	const pending = useRef(false);
 
 	useEffect(() => {
 		const current = ++epoch.current;
-		pending.current = false;
-		setSnapshot(null);
+		setBusy(true);
 		setError(null);
-		setMessage(null);
-		setBusy(open);
-		if (!open) return;
 		const apply = (value: unknown): void => {
 			if (epoch.current !== current) return;
 			const parsed = desktopEnvironmentSnapshotSchema.safeParse(value);
 			if (parsed.success) setSnapshot(parsed.data);
-			else setError("Could not read desktop environment settings. Restart Quarterdeck and try again.");
+			else setError("Could not read desktop environment settings.");
 			setBusy(false);
 		};
 		const bridge = getBridge();
@@ -61,7 +59,7 @@ export function useDesktopEnvironment(open: boolean): UseDesktopEnvironmentResul
 		return () => {
 			epoch.current += 1;
 		};
-	}, [open]);
+	}, [readAttempt]);
 
 	const request = useCallback(async (intent: DesktopEnvironmentIntent): Promise<void> => {
 		const bridge = getBridge();
@@ -84,7 +82,11 @@ export function useDesktopEnvironment(open: boolean): UseDesktopEnvironmentResul
 					setMessage("Environment settings saved. Refresh the environment or restart Quarterdeck to apply them.");
 					break;
 				case "refreshed":
-					setMessage("Runtime environment refreshed.");
+					setMessage(
+						response.data.snapshot?.source === "fallback"
+							? "Runtime restarted without importing the login shell."
+							: "Runtime environment refreshed.",
+					);
 					break;
 				case "incomplete":
 				case "failed":
@@ -108,5 +110,5 @@ export function useDesktopEnvironment(open: boolean): UseDesktopEnvironmentResul
 		}
 	}, []);
 
-	return { snapshot, busy, error, message, request };
+	return { snapshot, busy, error, message, request, retryRead: () => setReadAttempt((n) => n + 1) };
 }

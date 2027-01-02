@@ -10,7 +10,6 @@ interface UseStartupOnboardingOptions {
 	currentProjectId: string | null;
 	runtimeProjectConfig: RuntimeConfigResponse | null;
 	isRuntimeProjectConfigLoading: boolean;
-	isTaskAgentReady: boolean | null;
 	refreshRuntimeProjectConfig: () => void;
 	refreshSettingsRuntimeProjectConfig: () => void;
 }
@@ -32,61 +31,27 @@ export function useStartupOnboarding(options: UseStartupOnboardingOptions): UseS
 		currentProjectId,
 		runtimeProjectConfig,
 		isRuntimeProjectConfigLoading,
-		isTaskAgentReady,
 		refreshRuntimeProjectConfig,
 		refreshSettingsRuntimeProjectConfig,
 	} = options;
-	const [isStartupOnboardingDialogOpen, setIsStartupOnboardingDialogOpen] = useState(false);
-	const [isStartupOnboardingDialogForcedOpen, setIsStartupOnboardingDialogForcedOpen] = useState(false);
-	const [didDismissStartupOnboardingForSession, setDidDismissStartupOnboardingForSession] = useState(false);
+	const [override, setOverride] = useState<"open" | "dismissed" | null>(null);
 	const [hasShownOnboardingDialog, setHasShownOnboardingDialog] = useBooleanLocalStorageValue(
 		LocalStorageKey.OnboardingDialogShown,
 		false,
 	);
 	useEffect(() => {
-		setDidDismissStartupOnboardingForSession(false);
-		setIsStartupOnboardingDialogForcedOpen(false);
+		setOverride(null);
 	}, [currentProjectId]);
 
-	useEffect(() => {
-		if (isRuntimeProjectConfigLoading && runtimeProjectConfig === null) {
-			setIsStartupOnboardingDialogOpen(false);
-			return;
-		}
-		if (isStartupOnboardingDialogForcedOpen) {
-			setIsStartupOnboardingDialogOpen(true);
-			return;
-		}
-		if (didDismissStartupOnboardingForSession) {
-			setIsStartupOnboardingDialogOpen(false);
-			return;
-		}
-		setIsStartupOnboardingDialogOpen(
-			shouldShowStartupOnboardingDialog({
-				hasShownOnboardingDialog,
-				isTaskAgentReady,
-			}),
-		);
-	}, [
-		didDismissStartupOnboardingForSession,
+	const isStartupOnboardingDialogOpen = shouldShowStartupOnboardingDialog({
 		hasShownOnboardingDialog,
-		isStartupOnboardingDialogForcedOpen,
-		isRuntimeProjectConfigLoading,
-		isTaskAgentReady,
-		runtimeProjectConfig,
-	]);
-
-	const handleOpenStartupOnboardingDialog = useCallback(() => {
-		setDidDismissStartupOnboardingForSession(false);
-		setIsStartupOnboardingDialogForcedOpen(true);
-		setIsStartupOnboardingDialogOpen(true);
-	}, []);
-
+		waitingForConfig: isRuntimeProjectConfigLoading && runtimeProjectConfig === null,
+		override,
+	});
+	const handleOpenStartupOnboardingDialog = useCallback(() => setOverride("open"), []);
 	const handleCloseStartupOnboardingDialog = useCallback(() => {
-		setIsStartupOnboardingDialogForcedOpen(false);
+		setOverride("dismissed");
 		setHasShownOnboardingDialog(true);
-		setDidDismissStartupOnboardingForSession(true);
-		setIsStartupOnboardingDialogOpen(false);
 	}, [setHasShownOnboardingDialog]);
 
 	const handleSelectOnboardingAgent = useCallback(

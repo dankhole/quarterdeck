@@ -33,7 +33,11 @@ const COPY: Record<DesktopSurface, { title: string; detail: string }> = {
 	},
 };
 
-const FAILURE_COPY: Record<DesktopStartupFailureMessage["code"], string> = {
+type StartupFailure = DesktopStartupFailureMessage["code"] | "shell_cleanup_unconfirmed";
+
+const FAILURE_COPY: Record<StartupFailure, string> = {
+	shell_cleanup_unconfirmed:
+		"Quarterdeck could not confirm that login-shell startup commands stopped. Quit Quarterdeck and check that those commands have stopped before reopening it. If you’re unsure, restart your Mac. Your saved settings and sessions are unchanged.",
 	startup_failed: COPY.startup_failed.detail,
 	ownership_unavailable:
 		"Another runtime or maintenance operation owns this workspace. Close that owner or wait for it to finish, then try again. Quarterdeck will not replace an unverified owner.",
@@ -49,16 +53,15 @@ const FAILURE_COPY: Record<DesktopStartupFailureMessage["code"], string> = {
 		"Quarterdeck could not verify this computer's runtime ownership identity. Recovery remains blocked. Restart your computer and reopen Quarterdeck; use diagnostics if identity verification still fails.",
 };
 
-export function startupSurface(
-	surface: DesktopSurface,
-	failureCode: DesktopStartupFailureMessage["code"] = "startup_failed",
-): Response {
+export function startupSurface(surface: DesktopSurface, failureCode: StartupFailure = "startup_failed"): Response {
 	const { title } = COPY[surface];
 	const detail = surface === "startup_failed" ? FAILURE_COPY[failureCode] : COPY[surface].detail;
 	const action = surface === "renderer_failed" ? "reload" : "retry";
 	const label = surface === "renderer_failed" ? "Reload window" : "Try again";
 	const link =
-		surface === "starting" || surface === "shutdown_failed"
+		surface === "starting" ||
+		surface === "shutdown_failed" ||
+		(surface === "startup_failed" && failureCode === "shell_cleanup_unconfirmed")
 			? ""
 			: `<a href="app://quarterdeck/__desktop/${action}">${label}</a>`;
 	const recoveryLink =

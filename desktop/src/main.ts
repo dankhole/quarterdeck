@@ -724,6 +724,7 @@ async function launchDesktop(
 	};
 	const resolveEnvironment = async (): Promise<NodeJS.ProcessEnv> => {
 		if (!bundle) throw new Error("Runtime bundle is unavailable.");
+		const startedAt = performance.now();
 		const resolved = await resolveDesktopRuntimeEnvironment({
 			userDataPath: launch.userDataPath,
 			nodePath: bundle.nodePath,
@@ -738,7 +739,15 @@ async function launchDesktop(
 			kind: "startup",
 			phase: "environment_resolved",
 			environmentSource: environment.source,
-			failureCode: environment.source === "fallback" ? "environment_fallback" : undefined,
+			durationMs: Math.round(performance.now() - startedAt),
+			...(environment.source === "fallback"
+				? {
+						failureCode: "environment_fallback",
+						environmentFailureReason: environment.failureReason,
+						shellExitedBeforeTimeout: environment.shellExitedBeforeTimeout,
+						shellCleanup: environment.processCleanup,
+					}
+				: {}),
 		});
 		executableEnvironment = environment.environment;
 		return executableEnvironment;
@@ -785,7 +794,6 @@ async function launchDesktop(
 			preparation = null;
 			if (stopping || shutdownConfirmed) return "cancelled";
 			if (environmentCleanupUnconfirmed) {
-				startupFailureCode = "recovery_custody_unconfirmed";
 				await showSurface("startup_failed");
 				return "incomplete";
 			}
@@ -940,7 +948,10 @@ async function launchDesktop(
 		const url = desktopUrl(request.url);
 		if (!url) return new Response("Forbidden", { status: 403 });
 		if (url.pathname === "/__desktop/startup" || url.pathname === "/__desktop/error")
-			return startupSurface(surface === "product" ? "starting" : surface, startupFailureCode);
+			return startupSurface(
+				surface === "product" ? "starting" : surface,
+				environmentCleanupUnconfirmed ? "shell_cleanup_unconfirmed" : startupFailureCode,
+			);
 		return await proxyRuntimeRequest(request, selection, fetch, { syntheticLaunch: launch.synthetic });
 	});
 	ipcMain.on(DESKTOP_BOOTSTRAP_CHANNEL, (event, payload: unknown) => {
@@ -1330,14 +1341,21 @@ async function launchDesktop(
 		preparation = null;
 		if (stopping || shutdownConfirmed) return;
 		if (environmentCleanupUnconfirmed) {
-			startupFailureCode = "recovery_custody_unconfirmed";
 			await showSurface("startup_failed");
 			return;
 		}
 		// This launch already verified the pair under native shared admission.
 		// Explicit retries and restarts still check it again.
 		await startRuntime("initial");
-		if (getEnvironment()?.source === "fallback" && !stopping && !shutdownConfirmed && !launch.synthetic)
+		// The workspace shows a nonblocking link to Runtime environment. Keep native recovery
+		// for failed startup, when the user cannot reach Settings.
+		if (
+			getEnvironment()?.source === "fallback" &&
+			!connectedProduct() &&
+			!stopping &&
+			!shutdownConfirmed &&
+			!launch.synthetic
+		)
 			void environmentController.open();
 	} catch {
 		preparation = null;

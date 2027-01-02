@@ -1,31 +1,25 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import {
 	normalizeFileSystemPathForComparison,
 	type RuntimeWorkdirChangesResponse,
 	type RuntimeWorkdirFileChange,
 	type RuntimeWorkdirFileStatus,
 } from "../core";
-import { limitBulkFsCall } from "../fs/bulk-fs-limit";
-import type { FileFingerprint } from "./file-fingerprint";
-import { buildFileFingerprints } from "./file-fingerprint";
 import {
-	countLines,
-	GIT_INSPECTION_OPTIONS,
-	getGitStdout,
-	parseNumstatPerFile,
-	resolveRepoRoot,
-	splitNullSeparatedGitOutput,
-} from "./git-utils";
+	buildCheckoutPathFingerprints,
+	buildFingerprintToken,
+	canCountUntrackedLines,
+	createCheckoutPathResolver,
+	fingerprintMetadataToken,
+	type GitPathFingerprint,
+	readCheckoutFileText,
+	readUntrackedLineCount,
+	resolveCheckoutRoot,
+	UNTRACKED_LINE_COUNT_FILE_CAP,
+} from "./checkout-file";
+import { GIT_INSPECTION_OPTIONS, getGitStdout, parseNumstatPerFile, splitNullSeparatedGitOutput } from "./git-utils";
 
 const WORKDIR_CHANGES_CACHE_MAX_ENTRIES = 128;
 const GIT_PATH_OUTPUT_OPTIONS = { trimStdout: false, ...GIT_INSPECTION_OPTIONS } as const;
-
-/** Files at or above this size are not read for line counting; see `countUntrackedLines`. */
-const UNTRACKED_LINE_COUNT_SIZE_CAP_BYTES = 1024 * 1024;
-/** Above this many untracked files, line counting is skipped entirely for the whole request. */
-const UNTRACKED_LINE_COUNT_FILE_CAP = 2_000;
 
 interface WorkdirChangesCacheEntry {
 	stateKey: string;
@@ -137,17 +131,14 @@ function buildWorkdirChangesStateKey(input: {
 	headCommit: string | null;
 	trackedChangesOutput: string;
 	untrackedOutput: string;
-	fingerprints: FileFingerprint[];
+	fingerprints: GitPathFingerprint[];
 }): string {
-	const fingerprintsToken = input.fingerprints
-		.map((entry) => `${entry.path}\t${entry.size ?? "null"}\t${entry.mtimeMs ?? "null"}\t${entry.ctimeMs ?? "null"}`)
-		.join("\n");
 	return [
 		input.repoRoot,
 		input.headCommit ?? "no-head",
 		input.trackedChangesOutput,
 		input.untrackedOutput,
-		fingerprintsToken,
+		buildFingerprintToken(input.fingerprints),
 	].join("\n--\n");
 }
 
@@ -184,14 +175,6 @@ async function readFileAtRef(repoRoot: string, ref: string, path: string): Promi
 	}
 }
 
-async function readWorkingTreeFile(repoRoot: string, path: string): Promise<string | null> {
-	try {
-		return await readFile(join(repoRoot, path), "utf8");
-	} catch {
-		return null;
-	}
-}
-
 /** Run `git diff --numstat <args>` in batch and return per-file stats. */
 async function batchReadNumstat(repoRoot: string, args: string[]): Promise<Map<string, DiffStat>> {
 	try {
@@ -202,17 +185,15 @@ async function batchReadNumstat(repoRoot: string, args: string[]): Promise<Map<s
 	}
 }
 
-function buildContentRevision(baseRevision: string | null, fingerprint: FileFingerprint | undefined): string {
+function buildContentRevision(baseRevision: string | null, fingerprint: GitPathFingerprint | undefined): string {
 	return [
 		baseRevision ?? "no-base",
 		fingerprint?.path ?? "no-path",
-		fingerprint?.size ?? "null",
-		fingerprint?.mtimeMs ?? "null",
-		fingerprint?.ctimeMs ?? "null",
+		fingerprint ? fingerprintMetadataToken(fingerprint) : "no-fingerprint",
 	].join(":");
 }
 
-function buildFingerprintMap(fingerprints: FileFingerprint[]): Map<string, FileFingerprint> {
+function buildFingerprintMap(fingerprints: GitPathFingerprint[]): Map<string, GitPathFingerprint> {
 	return new Map(fingerprints.map((fingerprint) => [fingerprint.path, fingerprint]));
 }
 
@@ -235,26 +216,6 @@ function buildFileMetadata(
 }
 
 /**
- * Counts lines in an untracked file for the additions stat, gated by the
- * shared bulk fs limiter. `sizeHint` reuses a fingerprint size already
- * fetched for this path (no extra stat); files at or above the size cap are
- * skipped and report 0 additions, the same "unknown" value an unreadable
- * file already reports below.
- */
-async function countUntrackedFileLines(repoRoot: string, path: string, sizeHint: number | null): Promise<number> {
-	if (sizeHint != null && sizeHint > UNTRACKED_LINE_COUNT_SIZE_CAP_BYTES) {
-		return 0;
-	}
-	try {
-		// Only the read itself holds a limiter slot; the fan-out around this call stays unbounded.
-		const content = await limitBulkFsCall(() => readFile(join(repoRoot, path), "utf8"));
-		return countLines(content);
-	} catch {
-		return 0;
-	}
-}
-
-/**
  * Builds the additions/deletions stats map for untracked files. Skips
  * counting entirely above `UNTRACKED_LINE_COUNT_FILE_CAP` untracked entries
  * so a large working tree can't turn a single poll into thousands of reads.
@@ -262,22 +223,28 @@ async function countUntrackedFileLines(repoRoot: string, path: string, sizeHint:
 async function countUntrackedLines(
 	repoRoot: string,
 	untrackedEntries: NameStatusEntry[],
-	fingerprintByPath: Map<string, FileFingerprint>,
+	fingerprintByPath: Map<string, GitPathFingerprint>,
 ): Promise<Map<string, DiffStat>> {
 	if (untrackedEntries.length === 0 || untrackedEntries.length > UNTRACKED_LINE_COUNT_FILE_CAP) {
 		return new Map();
 	}
-	const counts = await Promise.all(
-		untrackedEntries.map(async (entry) => ({
-			path: entry.path,
-			lines: await countUntrackedFileLines(repoRoot, entry.path, fingerprintByPath.get(entry.path)?.size ?? null),
-		})),
+	const resolveCheckoutPath = createCheckoutPathResolver(repoRoot);
+	const stats = new Map<string, DiffStat>();
+	await Promise.all(
+		untrackedEntries.map(async ({ path }) => {
+			const fp = fingerprintByPath.get(path);
+			if (!canCountUntrackedLines(fp)) return;
+			const absolutePath = await resolveCheckoutPath(path);
+			if (absolutePath === null) return;
+			const additions = await readUntrackedLineCount(repoRoot, absolutePath, fp);
+			if (additions !== null) stats.set(path, { additions, deletions: 0 });
+		}),
 	);
-	return new Map(counts.map((count) => [count.path, { additions: count.lines, deletions: 0 }]));
+	return stats;
 }
 
 export async function createEmptyWorkdirChangesResponse(cwd: string): Promise<RuntimeWorkdirChangesResponse> {
-	const repoRoot = await resolveRepoRoot(cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(cwd);
 	return {
 		repoRoot,
 		generatedAt: Date.now(),
@@ -286,7 +253,7 @@ export async function createEmptyWorkdirChangesResponse(cwd: string): Promise<Ru
 }
 
 export async function getWorkdirChanges(cwd: string): Promise<RuntimeWorkdirChangesResponse> {
-	const repoRoot = await resolveRepoRoot(cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(cwd);
 	const repoCacheKey = normalizeFileSystemPathForComparison(repoRoot);
 
 	const [trackedChangesOutput, untrackedOutput, headCommitOutput] = await Promise.all([
@@ -308,7 +275,7 @@ export async function getWorkdirChanges(cwd: string): Promise<RuntimeWorkdirChan
 			})),
 	];
 	const fingerprintPaths = allChanges.flatMap((entry) => [entry.path, entry.previousPath].filter(Boolean) as string[]);
-	const fingerprints = await buildFileFingerprints(repoRoot, fingerprintPaths);
+	const fingerprints = await buildCheckoutPathFingerprints(repoRoot, fingerprintPaths);
 	const stateKey = buildWorkdirChangesStateKey({
 		repoRoot: repoCacheKey,
 		headCommit: headCommitOutput.trim() || null,
@@ -357,7 +324,7 @@ export async function getWorkdirChangesForPaths(
 	paths: string[],
 	options: { countUntrackedLines?: boolean } = {},
 ): Promise<RuntimeWorkdirChangesResponse> {
-	const repoRoot = await resolveRepoRoot(cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(cwd);
 	const selectedPaths = paths.filter(Boolean);
 	if (selectedPaths.length === 0) {
 		return {
@@ -399,7 +366,7 @@ export async function getWorkdirChangesForPaths(
 	}
 
 	const fingerprintPaths = allChanges.flatMap((entry) => [entry.path, entry.previousPath].filter(Boolean) as string[]);
-	const fingerprints = await buildFileFingerprints(repoRoot, fingerprintPaths);
+	const fingerprints = await buildCheckoutPathFingerprints(repoRoot, fingerprintPaths);
 	const numstatMap = await batchReadNumstat(repoRoot, ["HEAD", "--", ...selectedPaths]);
 	const fingerprintByPath = buildFingerprintMap(fingerprints);
 	const headCommit = headCommitOutput.trim() || null;
@@ -429,7 +396,7 @@ export async function getWorkdirChangesForPaths(
 export async function getWorkdirChangesBetweenRefs(
 	input: ChangesBetweenRefsInput,
 ): Promise<RuntimeWorkdirChangesResponse> {
-	const repoRoot = await resolveRepoRoot(input.cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(input.cwd);
 	const repoCacheKey = normalizeFileSystemPathForComparison(repoRoot);
 	const threeDot = input.threeDot ?? false;
 
@@ -505,7 +472,7 @@ function pruneFromRefChangesCache(): void {
 }
 
 export async function getWorkdirChangesFromRef(input: ChangesFromRefInput): Promise<RuntimeWorkdirChangesResponse> {
-	const repoRoot = await resolveRepoRoot(input.cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(input.cwd);
 	const repoCacheKey = normalizeFileSystemPathForComparison(repoRoot);
 	const threeDot = input.threeDot ?? false;
 
@@ -553,7 +520,7 @@ export async function getWorkdirChangesFromRef(input: ChangesFromRefInput): Prom
 
 	// Build fingerprints for cache validation — detects file content changes between polls.
 	const fingerprintPaths = allChanges.flatMap((entry) => [entry.path, entry.previousPath].filter(Boolean) as string[]);
-	const fingerprints = await buildFileFingerprints(repoRoot, fingerprintPaths);
+	const fingerprints = await buildCheckoutPathFingerprints(repoRoot, fingerprintPaths);
 	const resolvedFromHash = fromHash.trim();
 	const cacheMapKey = `${repoCacheKey}::${resolvedFromHash}::${threeDot ? "3dot" : "2dot"}`;
 	const stateKey = buildWorkdirChangesStateKey({
@@ -611,7 +578,7 @@ export interface WorkdirFileDiffInput {
 export async function getWorkdirFileDiff(
 	input: WorkdirFileDiffInput,
 ): Promise<{ path: string; oldText: string | null; newText: string | null }> {
-	const repoRoot = await resolveRepoRoot(input.cwd, GIT_INSPECTION_OPTIONS);
+	const repoRoot = await resolveCheckoutRoot(input.cwd);
 	const basePath = input.previousPath ?? input.path;
 	const isNew = input.status === "added" || input.status === "untracked";
 	const isDeleted = input.status === "deleted";
@@ -639,11 +606,11 @@ export async function getWorkdirFileDiff(
 	} else if (effectiveFromRef) {
 		// Ref vs working tree
 		if (!isNew) oldTextPromise = readFileAtRef(repoRoot, effectiveFromRef, basePath);
-		if (!isDeleted) newTextPromise = readWorkingTreeFile(repoRoot, input.path);
+		if (!isDeleted) newTextPromise = readCheckoutFileText(repoRoot, input.path);
 	} else {
 		// HEAD vs working tree (uncommitted)
 		if (!isNew) oldTextPromise = readHeadFile(repoRoot, basePath);
-		if (!isDeleted) newTextPromise = readWorkingTreeFile(repoRoot, input.path);
+		if (!isDeleted) newTextPromise = readCheckoutFileText(repoRoot, input.path);
 	}
 
 	const [oldText, newText] = await Promise.all([oldTextPromise, newTextPromise]);

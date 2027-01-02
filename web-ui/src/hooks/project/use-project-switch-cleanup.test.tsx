@@ -66,7 +66,7 @@ describe("same-project location cleanup", () => {
 			currentProjectId: projectId,
 			createTaskBranchOptions: [{ value: "main", label: "main" }],
 			defaultTaskBranchRef: "main",
-			fallbackTaskAgentId: "claude",
+			agentConfig: { selectedAgentId: "claude", agents: [] },
 			setSelectedTaskId,
 		});
 		useProjectSwitchCleanup({

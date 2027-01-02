@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { captureLoginEnvironment } from "../../../desktop/src/shell-capture";
 
 let root: string;
 let executable: string;
@@ -43,6 +44,36 @@ function runWriter(lock: string, fd: number): Promise<number | null> {
 }
 
 describe.skipIf(process.platform !== "darwin")("native admission open-file lifetime", () => {
+	it.each([false, true])("isolates capture from native admission (refused=%s)", async (refused) => {
+		const lock = refused ? join(root, "missing", "capture.lock") : join(root, "capture.lock");
+		const result = await captureLoginEnvironment(
+			{
+				nodePath: process.execPath,
+				spawnCapture: (node, args, options) =>
+					spawn(
+						executable,
+						[
+							"--quarterdeck-test-exec",
+							lock,
+							node,
+							...args.slice(0, 3),
+							node,
+							"-e",
+							`const fs=require('node:fs'); if(process.env.QUARTERDECK_INSTALLATION_LOCK_FD || process.env.QUARTERDECK_INSTALLATION_LOCK_PATH) process.exit(2);try{fs.fstatSync(198);process.exit(3)}catch{}fs.writeSync(3,'SYNTHETIC=ok\\0');`,
+						],
+						options,
+					),
+			},
+			"/bin/zsh",
+			{ HOME: root, QUARTERDECK_STATE_HOME: join(root, "state"), PATH: "/usr/bin:/bin" },
+		);
+		expect(result).toEqual(
+			refused
+				? { ok: false, reason: "capture_failed", processCleanup: "not_needed" }
+				: { ok: true, environment: { SYNTHETIC: "ok" } },
+		);
+	});
+
 	it("keeps exclusive admission in the Node descriptor after the native lock child exits", async () => {
 		const lock = join(root, "writer.lock");
 		const first = await open(lock, "w+", 0o600);

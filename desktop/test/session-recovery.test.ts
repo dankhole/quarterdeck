@@ -81,6 +81,14 @@ describe("explicit desktop prior-session recovery", () => {
 		expect(await response.text()).toContain("data:font/woff2;base64,d09GMg");
 	});
 
+	it("does not offer session recovery or an ineffective retry for blocked shell cleanup", async () => {
+		const surface = await startupSurface("startup_failed", "shell_cleanup_unconfirmed").text();
+		expect(surface).toContain("login-shell startup commands");
+		expect(surface).toContain("restart your Mac");
+		expect(surface).not.toContain("/__desktop/recover");
+		expect(surface).not.toContain("/__desktop/retry");
+	});
+
 	it("offers recovery only for an unconfirmed-custody startup failure", async () => {
 		const surface = await startupSurface("startup_failed", "recovery_custody_unconfirmed").text();
 		expect(surface).toContain('href="app://quarterdeck/__desktop/recover">Recover sessions…');

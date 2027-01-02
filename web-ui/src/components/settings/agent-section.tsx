@@ -87,9 +87,8 @@ export function HarnessSection({
 				Launch defaults
 			</h3>
 			<p className="text-text-secondary text-sm leading-6 mt-0 mb-3">
-				Quarterdeck checks the <code className="text-sm bg-surface-3 px-1 rounded">PATH</code> inherited from the
-				shell that launched it to detect Claude, Codex, and Pi. Choose a harness in the new task dialog; unavailable
-				harnesses are shown there with install or upgrade status.
+				Quarterdeck checks the PATH available to its runtime for Claude, Codex, and Pi. Choose a harness in the new
+				task dialog. If an installed agent is unavailable, see Runtime environment for recovery steps.
 			</p>
 
 			<SettingsSwitch

@@ -42,7 +42,7 @@ Pi runs with its native tools, extensions, and project-trust settings. Quarterde
 
 ## Environment Variables
 
-Quarterdeck does not require a `.env` file for core usage. Browser runtimes inherit the environment from the launching shell. The desktop app resolves executable folders without starting a shell by default; use **Quarterdeck → Runtime Environment…** to add folders or explicitly enable login-shell environment import. An app attached to an existing CLI runtime uses that runtime's environment. See [desktop environment resolution](./desktop-environment.md) for details.
+Quarterdeck does not require a `.env` file for core usage. On macOS, the desktop app imports your interactive login shell by default. To avoid running shell startup files during discovery, turn off **Import login-shell environment** in **Settings → Runtime environment**, then refresh. The app still checks common executable folders, but variables exported only in your shell won’t be imported. An app attached to an existing CLI runtime uses that runtime's environment. See [desktop environment resolution](./desktop-environment.md) for details.
 
 Your chosen agent CLI (`claude`, `codex`, or `pi`) must be available to the runtime and already authenticated.
 
@@ -300,7 +300,11 @@ Restore checks the snapshot before installation. A pending task operation, execu
 
 If `quarterdeck` is not found after `npm install --global quarterdeck`, make sure your npm global bin directory is on `PATH`. Contributors using a source checkout can run `npm run link` instead.
 
-If no agent is available, install Claude Code, OpenAI Codex, or Pi and confirm the matching binary (`claude`, `codex`, or `pi`) is available on `PATH`. Quarterdeck requires Claude Code 2.1.198+, Codex 0.157.0+, or an allowlisted Pi release (1.12.0, 1.11.0, 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0) for supported task-agent launches.
+Click the top-bar warning to open **Settings → Runtime environment**. If a check failed or timed out, use **Check agents again** without restarting. If a working CLI wasn’t found, add the folder containing its executable and choose **Refresh environment now**. On macOS, a failed shell import still checks common installation folders but cannot supply variables exported only by the shell. See [login-shell troubleshooting](./desktop-environment.md#if-import-times-out).
+
+New tasks remember your last agent choice separately from the setup selection. The picker explains when it’s temporarily using a different agent. If no agents are available, your remembered choice stays visible.
+
+If you haven’t installed an agent, choose Claude Code, OpenAI Codex, or Pi and confirm the matching binary (`claude`, `codex`, or `pi`) is available on `PATH`. Quarterdeck requires Claude Code 2.1.198+, Codex 0.157.0+, or an allowlisted Pi release (1.12.0, 1.11.0, 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0) for supported task-agent launches.
 
 If terminal symbols look wrong, install [JetBrainsMono Nerd Font](https://www.nerdfonts.com/), which Quarterdeck prefers when available, then reopen the app.
 

@@ -5,13 +5,14 @@ import { isBranchRefValid } from "@/hooks/board/task-editor";
 import { createResetTaskCreateDraft, createTaskEditDraft, createTaskOnBoard } from "@/hooks/board/task-editor-drafts";
 import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
+import { readRememberedTaskAgentId } from "@/hooks/settings/use-remembered-task-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeAgentId, RuntimeClaudeOptions, RuntimeCodexOptions, RuntimePiOptions } from "@/runtime/types";
 import { findCardSelection } from "@/state/board-state";
-import { LocalStorageKey, readLocalStorageItem, writeLocalStorageItem } from "@/storage/local-storage-store";
+import { LocalStorageKey, writeLocalStorageItem } from "@/storage/local-storage-store";
 import type { BoardCard, BoardData, TaskImage } from "@/types";
 import { slugifyBranchName } from "@/utils/branch-utils";
-import { normalizeTaskAgentId, resolveTaskCreateAgentId } from "@/utils/task-agent-display";
+import { resolveTaskAgentChoice, type TaskAgentConfig } from "@/utils/task-agent-display";
 
 interface UseTaskEditorInput {
 	board: BoardData;
@@ -21,8 +22,7 @@ interface UseTaskEditorInput {
 	defaultTaskBranchRef: string;
 	defaultUseWorktree?: boolean;
 	folderOnly?: boolean;
-	fallbackTaskAgentId: RuntimeAgentId;
-	availableTaskAgentIds?: readonly RuntimeAgentId[] | null;
+	agentConfig: TaskAgentConfig | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
 	submitTaskPromptEdit?: SubmitTaskPromptEdit;
 	startAcceptedTaskEdit?: (edit: TaskEditScope, acceptedRevision: number) => Promise<unknown>;
@@ -54,27 +54,6 @@ function resolveTaskAgentStateAction(
 		return (nextAgentId as (previousAgentId: RuntimeAgentId) => RuntimeAgentId)(currentAgentId);
 	}
 	return nextAgentId;
-}
-
-function readRememberedTaskAgentId(): RuntimeAgentId | null {
-	const rawAgentId = readLocalStorageItem(LocalStorageKey.TaskCreateLastAgentId);
-	return rawAgentId ? normalizeTaskAgentId(rawAgentId) : null;
-}
-
-function resolveRememberedTaskAgentId({
-	inSessionAgentId,
-	fallbackAgentId,
-	availableAgentIds,
-}: {
-	inSessionAgentId?: RuntimeAgentId | null;
-	fallbackAgentId: RuntimeAgentId;
-	availableAgentIds?: readonly RuntimeAgentId[] | null;
-}): RuntimeAgentId {
-	return resolveTaskCreateAgentId({
-		rememberedAgentId: inSessionAgentId ?? readRememberedTaskAgentId(),
-		fallbackAgentId,
-		availableAgentIds,
-	});
 }
 
 export interface UseTaskEditorResult {
@@ -126,8 +105,7 @@ export function useTaskEditor({
 	defaultTaskBranchRef,
 	defaultUseWorktree = true,
 	folderOnly = false,
-	fallbackTaskAgentId,
-	availableTaskAgentIds,
+	agentConfig,
 	setSelectedTaskId,
 	submitTaskPromptEdit,
 	startAcceptedTaskEdit,
@@ -135,22 +113,14 @@ export function useTaskEditor({
 	const inSessionRememberedTaskAgentIdRef = useRef<RuntimeAgentId | null>(null);
 	const getDefaultTaskAgentId = useCallback(
 		() =>
-			resolveRememberedTaskAgentId({
-				inSessionAgentId: inSessionRememberedTaskAgentIdRef.current,
-				fallbackAgentId: fallbackTaskAgentId,
-				availableAgentIds: availableTaskAgentIds,
-			}),
-		[fallbackTaskAgentId, availableTaskAgentIds],
+			resolveTaskAgentChoice(agentConfig, inSessionRememberedTaskAgentIdRef.current ?? readRememberedTaskAgentId())
+				.effectiveId,
+		[agentConfig],
 	);
 	const [isInlineTaskCreateOpen, setIsInlineTaskCreateOpen] = useState(false);
 	const [newTaskPrompt, setNewTaskPrompt] = useState("");
 	const [newTaskImages, setNewTaskImages] = useState<TaskImage[]>([]);
-	const [newTaskAgentId, setNewTaskAgentIdState] = useState<RuntimeAgentId>(() =>
-		resolveRememberedTaskAgentId({
-			fallbackAgentId: fallbackTaskAgentId,
-			availableAgentIds: availableTaskAgentIds,
-		}),
-	);
+	const [newTaskAgentId, setNewTaskAgentIdState] = useState<RuntimeAgentId>(getDefaultTaskAgentId);
 	const [newTaskCodexOptions, setNewTaskCodexOptions] = useState<RuntimeCodexOptions>();
 	const [newTaskPiOptions, setNewTaskPiOptions] = useState<RuntimePiOptions>();
 	const [newTaskClaudeOptions, setNewTaskClaudeOptions] = useState<RuntimeClaudeOptions>();

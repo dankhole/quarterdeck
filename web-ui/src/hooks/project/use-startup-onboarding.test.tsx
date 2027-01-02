@@ -31,20 +31,17 @@ function HookHarness({
 	currentProjectId,
 	runtimeProjectConfig,
 	isRuntimeProjectConfigLoading,
-	isTaskAgentReady,
 	onSnapshot,
 }: {
 	currentProjectId: string | null;
 	runtimeProjectConfig: RuntimeConfigResponse | null;
 	isRuntimeProjectConfigLoading: boolean;
-	isTaskAgentReady: boolean | null;
 	onSnapshot: (snapshot: HookSnapshot) => void;
 }): null {
 	const snapshot = useStartupOnboarding({
 		currentProjectId,
 		runtimeProjectConfig,
 		isRuntimeProjectConfigLoading,
-		isTaskAgentReady,
 		refreshRuntimeProjectConfig: () => {},
 		refreshSettingsRuntimeProjectConfig: () => {},
 	});
@@ -95,7 +92,6 @@ describe("useStartupOnboarding", () => {
 					currentProjectId={null}
 					runtimeProjectConfig={null}
 					isRuntimeProjectConfigLoading={false}
-					isTaskAgentReady={null}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}
@@ -121,7 +117,6 @@ describe("useStartupOnboarding", () => {
 					currentProjectId={null}
 					runtimeProjectConfig={createRuntimeConfigResponse("claude")}
 					isRuntimeProjectConfigLoading={false}
-					isTaskAgentReady={false}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}
@@ -150,7 +145,6 @@ describe("useStartupOnboarding", () => {
 					currentProjectId={null}
 					runtimeProjectConfig={null}
 					isRuntimeProjectConfigLoading={true}
-					isTaskAgentReady={null}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}
@@ -167,7 +161,7 @@ describe("useStartupOnboarding", () => {
 		expect(snapshot.isStartupOnboardingDialogOpen).toBe(false);
 	});
 
-	it("reopens after a project is added when setup is still incomplete", async () => {
+	it("does not restart setup for a returning user when the selected CLI is unavailable", async () => {
 		window.localStorage.setItem(LocalStorageKey.OnboardingDialogShown, "true");
 		let latestSnapshot: HookSnapshot | null = null;
 
@@ -175,9 +169,10 @@ describe("useStartupOnboarding", () => {
 			root.render(
 				<HookHarness
 					currentProjectId={"project-1"}
-					runtimeProjectConfig={createRuntimeConfigResponse("claude")}
+					runtimeProjectConfig={createSelectedAgentRuntimeConfigResponse("codex", {
+						agents: [createTestAgentDef("codex", { installed: false, status: "missing", configured: true })],
+					})}
 					isRuntimeProjectConfigLoading={false}
-					isTaskAgentReady={false}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}
@@ -191,7 +186,8 @@ describe("useStartupOnboarding", () => {
 		}
 
 		const snapshot = latestSnapshot as HookSnapshot;
-		expect(snapshot.isStartupOnboardingDialogOpen).toBe(true);
+		expect(snapshot.isStartupOnboardingDialogOpen).toBe(false);
+		expect(saveRuntimeConfigMock).not.toHaveBeenCalled();
 	});
 
 	it("can be manually opened from debug tools even when normal criteria would keep it closed", async () => {
@@ -204,7 +200,6 @@ describe("useStartupOnboarding", () => {
 					currentProjectId={"project-1"}
 					runtimeProjectConfig={createRuntimeConfigResponse("codex")}
 					isRuntimeProjectConfigLoading={false}
-					isTaskAgentReady={true}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}

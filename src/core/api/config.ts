@@ -7,6 +7,15 @@ import { promptShortcutSchema, runtimeAgentIdSchema, runtimeProjectShortcutSchem
 
 export const runtimeAgentInstallStatusSchema = z.enum(["installed", "upgrade_required", "missing"]);
 export type RuntimeAgentInstallStatus = z.infer<typeof runtimeAgentInstallStatusSchema>;
+export const runtimeAgentAvailabilityReasonSchema = z.enum([
+	"installed",
+	"missing",
+	"unsupported_version",
+	"feature_missing",
+	"probe_timeout",
+	"probe_failed",
+]);
+export type RuntimeAgentAvailabilityReason = z.infer<typeof runtimeAgentAvailabilityReasonSchema>;
 export const runtimeAgentDefinitionSchema = z.object({
 	id: runtimeAgentIdSchema,
 	label: z.string(),
@@ -14,6 +23,8 @@ export const runtimeAgentDefinitionSchema = z.object({
 	command: z.string(),
 	defaultArgs: z.array(z.string()),
 	status: runtimeAgentInstallStatusSchema,
+	// Older runtimes only report the coarse install status. Never infer the reason from translated text.
+	availabilityReason: runtimeAgentAvailabilityReasonSchema.optional(),
 	statusMessage: z.string().nullable(),
 	detectedVersion: z.string().nullable().optional(),
 	requiredVersion: z.string().nullable().optional(),

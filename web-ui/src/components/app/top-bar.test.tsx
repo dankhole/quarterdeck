@@ -785,10 +785,10 @@ describe("TopBar", () => {
 		const onOpenSettings = vi.fn();
 
 		await act(async () => {
-			root.render(<TopBar runtimeHint="No agent configured" onOpenSettings={onOpenSettings} />);
+			root.render(<TopBar runtimeHint="Shell import timed out" onOpenSettings={onOpenSettings} />);
 		});
 
-		const runtimeHintButton = findButtonByText(container, "No agent configured");
+		const runtimeHintButton = findButtonByText(container, "Shell import timed out");
 		expect(runtimeHintButton).toBeInstanceOf(HTMLButtonElement);
 
 		await act(async () => {
@@ -796,7 +796,7 @@ describe("TopBar", () => {
 			runtimeHintButton?.click();
 		});
 
-		expect(onOpenSettings).toHaveBeenCalledTimes(1);
+		expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith("runtime-environment");
 	});
 
 	it.each([

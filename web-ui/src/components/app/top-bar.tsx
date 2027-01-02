@@ -27,7 +27,7 @@ const TOP_BAR_MINIMAL_WIDTH = 560;
 // Only an extremely wide resized sidebar pushes the separate Git controls into overflow.
 const TOP_BAR_REPOSITORY_MIN_WIDTH = 400;
 
-type SettingsSection = "shortcuts";
+type SettingsSection = "shortcuts" | "runtime-environment";
 type CreateShortcutResult = { ok: boolean; message?: string };
 
 interface TopBarRepositoryActions {
@@ -286,7 +286,7 @@ export function TopBar({
 				taskTitle={taskTitle}
 				projectHint={minimal || hideProjectDependentActions ? undefined : projectHint}
 				runtimeHint={minimal || hideProjectDependentActions ? undefined : runtimeHint}
-				onOpenSettings={onOpenSettings ? () => onOpenSettings() : undefined}
+				onOpenSettings={onOpenSettings ? () => onOpenSettings("runtime-environment") : undefined}
 				repositorySlot={repositoryInMoreActions ? null : repositoryControls}
 			/>
 			{!minimal && openProjectAction}
@@ -338,7 +338,17 @@ export function TopBar({
 							{minimal && !hideProjectDependentActions ? (
 								<>
 									{projectHint ? <p className="basis-full text-xs text-readable-gray">{projectHint}</p> : null}
-									{runtimeHint ? <p className="basis-full text-xs text-status-orange">{runtimeHint}</p> : null}
+									{runtimeHint ? (
+										<Button
+											size="sm"
+											variant="ghost"
+											className="text-status-orange"
+											disabled={!onOpenSettings}
+											onClick={() => onOpenSettings?.("runtime-environment")}
+										>
+											{runtimeHint}
+										</Button>
+									) : null}
 								</>
 							) : null}
 							{repositoryInMoreActions && repositoryControls}

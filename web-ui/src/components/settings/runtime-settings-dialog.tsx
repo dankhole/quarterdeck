@@ -47,7 +47,7 @@ import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { toErrorMessage } from "@/utils/to-error-message";
 
-export type RuntimeSettingsSection = "shortcuts" | "integrations" | "work";
+export type RuntimeSettingsSection = "shortcuts" | "integrations" | "work" | "runtime-environment";
 
 interface RuntimeSettingsDialogProps {
 	open: boolean;
@@ -283,7 +283,7 @@ export function SettingsDialogSession({
 				onDirtyChange={setWorkDraftDirty}
 			/>
 		),
-		"runtime-environment": <DesktopEnvironmentSection open />,
+		"runtime-environment": <DesktopEnvironmentSection config={config} />,
 		"remote-companion": selectedCategory === "remote-companion" && <RemoteCompanionSection />,
 		diagnostics: (
 			<>

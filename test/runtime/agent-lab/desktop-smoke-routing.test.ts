@@ -3,6 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readPairedBuildIdentity } from "../../../desktop/scripts/build-identity.mjs";
+import { readDesktopEnvironmentPreferences } from "../../../desktop/src/environment-preferences";
+import type * as agentDiscoveryRecoveryModule from "../../../scripts/agent-lab/desktop-agent-discovery-recovery";
+import {
+	exerciseDesktopAgentDiscoveryRecovery,
+	prepareDesktopAgentDiscoveryRecovery,
+} from "../../../scripts/agent-lab/desktop-agent-discovery-recovery";
 import type * as compareWindowModule from "../../../scripts/agent-lab/desktop-compare-window";
 import { exerciseDesktopCompareWindow } from "../../../scripts/agent-lab/desktop-compare-window";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "../../../scripts/agent-lab/desktop-fixture";
@@ -26,6 +32,8 @@ import { runDesktopSmoke } from "../../../scripts/agent-lab/desktop-smoke";
 import { measureStartupNavigation, observeStartupBoard } from "../../../scripts/agent-lab/desktop-startup-probe";
 import { finishWindowsDesktopLifecycle } from "../../../scripts/agent-lab/desktop-windows-fixture";
 import { exerciseWindowsTaskRelaunch } from "../../../scripts/agent-lab/desktop-windows-task-relaunch";
+import { writeAgentProviderLaunchers } from "../../../scripts/agent-lab/fixture";
+import { UiPreferencesStore } from "../../../src/config/ui-preferences-store";
 
 const mocks = vi.hoisted(() => {
 	const taskStatus = { waitFor: vi.fn(async () => {}) };
@@ -87,6 +95,10 @@ vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
 	withDesktopDeadline: <T>(promise: Promise<T>) => promise,
 }));
 vi.mock("../../../scripts/agent-lab/desktop-fixture", () => ({ prepareDesktopLabFixture: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-agent-discovery-recovery", () => ({
+	prepareDesktopAgentDiscoveryRecovery: vi.fn(),
+	exerciseDesktopAgentDiscoveryRecovery: vi.fn(async () => {}),
+}));
 vi.mock("../../../scripts/agent-lab/desktop-startup-probe", () => ({
 	observeStartupBoard: vi.fn(async () => ({
 		initialBoard: "activity",
@@ -413,6 +425,34 @@ it.skipIf(process.platform === "darwin")("refuses the macOS Markdown scenario be
 	expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 });
 
+describe("agent discovery recovery admission", () => {
+	const options = { appPath: "unused", agentDiscoveryRecovery: true, includeAgent: false };
+
+	beforeEach(() => vi.clearAllMocks());
+
+	it.each([
+		{ includeAgent: undefined },
+		{ includeAgent: true },
+		{ showWindow: true },
+		{ agentMode: "real-codex" as const },
+		{ agentMode: "real-claude" as const },
+		{ sessionRecovery: true },
+		{ appearance: true },
+		{ taskWorkspace: true },
+		{ windowsTaskRelaunch: true },
+	])("rejects incompatible options before accessing the package: %j", async (conflict) => {
+		await expect(runDesktopSmoke({ ...options, ...conflict })).rejects.toThrow(
+			"--agent-discovery-recovery requires hidden macOS, --no-agent, fake mode, and no other scenario.",
+		);
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+
+	it.skipIf(process.platform === "darwin")("rejects unsupported platforms before accessing the package", async () => {
+		await expect(runDesktopSmoke(options)).rejects.toThrow("--agent-discovery-recovery requires hidden macOS");
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+});
+
 describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
@@ -541,6 +581,53 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		).rejects.toThrow("Compare window checks require");
 		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 		expect(mocks.driver.launch).not.toHaveBeenCalled();
+	});
+
+	it("stages only fixture launchers and restores their original probe replies", async () => {
+		const { prepareDesktopAgentDiscoveryRecovery: prepare } = await vi.importActual<
+			typeof agentDiscoveryRecoveryModule
+		>("../../../scripts/agent-lab/desktop-agent-discovery-recovery");
+		const bin = join(fixture.config.tempRoot, "bin");
+		await mkdir(bin);
+		await writeAgentProviderLaunchers(bin, { mode: "fake" });
+		const pi = join(bin, "pi");
+		const codex = join(bin, "codex");
+		const readLaunchers = () => Promise.all([readFile(pi, "utf8"), readFile(codex, "utf8")]);
+		const original = await readLaunchers();
+		const seed = await prepare(fixture);
+		expect(await readLaunchers()).toEqual(["#!/bin/sh\nexit 1\n", "#!/bin/sh\nexit 1\n"]);
+		const prefs = await new UiPreferencesStore(join(fixture.config.stateHome, "ui-preferences.json")).read();
+		expect(prefs.values).toEqual({
+			"quarterdeck.onboarding.dialog.shown": true,
+			"quarterdeck.onboarding.tips.dismissed": true,
+			"quarterdeck.task-create-last-agent-id": "pi",
+		});
+		expect(await readDesktopEnvironmentPreferences(fixture.config.userDataPath)).toEqual({
+			version: 1,
+			importLoginShellEnvironment: false,
+			extraExecutableDirectories: [],
+		});
+		await seed.restoreLaunchers();
+		expect(await readLaunchers()).toEqual(original);
+	});
+
+	it("seeds discovery failure before launch and leaves onboarding untouched", async () => {
+		const seed = { restoreLaunchers: vi.fn(async () => {}) };
+		vi.mocked(prepareDesktopAgentDiscoveryRecovery).mockResolvedValueOnce(seed);
+		await runDesktopSmoke({ appPath: fixture.manifest.appPath, agentDiscoveryRecovery: true, includeAgent: false });
+		expect(prepareDesktopAgentDiscoveryRecovery).toHaveBeenCalledExactlyOnceWith(fixture);
+		expect(prepareDesktopAgentDiscoveryRecovery).toHaveBeenCalledBefore(mocks.driver.launch);
+		expect(mocks.driver.launch).toHaveBeenCalledExactlyOnceWith({ onboardingSeeded: true });
+		expect(exerciseDesktopAgentDiscoveryRecovery).toHaveBeenCalledExactlyOnceWith(
+			mocks.page,
+			expect.objectContaining({ fixture }),
+			seed,
+		);
+		expect(mocks.page.getByRole).not.toHaveBeenCalled();
+		expect(openDesktopPrimaryProject).not.toHaveBeenCalled();
+		expect(mocks.driver.app.evaluate).not.toHaveBeenCalled();
+		expect(mocks.driver.inspect.mock.calls).toEqual([["ready"], ["completed"]]);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 	});
 
 	it("runs only the standalone Markdown scenario before normal cleanup", async () => {

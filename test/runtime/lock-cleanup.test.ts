@@ -1,8 +1,21 @@
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+	renameSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import type * as FsPromises from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installRuntimeWriteAdmission } from "../../src/state/runtime-write-admission";
+import type * as GitUtils from "../../src/workdir/git-utils";
+import { getGitCommonDir, getGitDir } from "../../src/workdir/git-utils";
 import { createTempDir } from "../utilities/temp-dir";
 
 // ---------------------------------------------------------------------------
@@ -20,10 +33,17 @@ vi.mock("../../src/state/project-state", () => ({
 	getProjectsRootPath: () => join(mockRuntimeHome.path, "projects"),
 }));
 
-vi.mock("../../src/workdir/git-utils", () => ({
-	getGitCommonDir: async (repoPath: string) => join(repoPath, ".git"),
-	getGitDir: async (cwd: string) => join(cwd, ".git"),
+vi.mock("../../src/workdir/git-utils", async (importOriginal) => ({
+	...(await importOriginal<typeof GitUtils>()),
+	getGitCommonDir: vi.fn(async (repoPath: string) => join(repoPath, ".git")),
+	getGitDir: vi.fn(async (cwd: string) => join(cwd, ".git")),
+	resolveRepoRoot: vi.fn(async (cwd: string) => `${realpathSync(cwd)}\n`),
 }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof FsPromises>();
+	return { ...actual, lstat: vi.fn(actual.lstat) };
+});
 
 vi.mock("proper-lockfile", () => ({
 	lock: vi.fn(async () => async () => {}),
@@ -31,6 +51,7 @@ vi.mock("proper-lockfile", () => ({
 
 import {
 	cleanStaleGitIndexLocks,
+	cleanStaleIndexLockForWorktree,
 	cleanupGlobalStaleLockArtifacts,
 	cleanupProjectStaleLockArtifacts,
 } from "../../src/fs/lock-cleanup";
@@ -57,6 +78,10 @@ function createStaleFile(parentDir: string, name: string): string {
 	writeFileSync(p, "partial");
 	makeStale(p);
 	return p;
+}
+
+function linkDirectory(target: string, path: string): void {
+	symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +371,154 @@ describe("cleanStaleGitIndexLocks", () => {
 		// The worktree's index.lock should have been cleaned up.
 		expect(readdirSync(wtDir).sort()).toEqual(["HEAD"]);
 		expect(warnings.some((w) => w.includes("index.lock"))).toBe(true);
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"does not confuse a checkout ending in whitespace with its neighbor",
+		async () => {
+			const candidate = join(mockProjectRepo.path, "checkout ");
+			const neighbor = join(mockProjectRepo.path, "checkout");
+			const candidateGit = join(candidate, ".git");
+			const neighborGit = join(neighbor, ".git");
+			mkdirSync(candidateGit, { recursive: true });
+			mkdirSync(neighborGit, { recursive: true });
+			createStaleFile(candidateGit, "index.lock");
+			createStaleFile(neighborGit, "index.lock");
+
+			await cleanStaleGitIndexLocks([candidate]);
+
+			expect(readdirSync(candidateGit)).toEqual([]);
+			expect(readdirSync(neighborGit)).toEqual(["index.lock"]);
+		},
+	);
+
+	it("does not follow a .git directory link", async () => {
+		const outside = join(mockRuntimeHome.path, "outside");
+		mkdirSync(outside);
+		createStaleFile(outside, "index.lock");
+		createStaleDir(outside, "quarterdeck-task-worktree-setup.lock");
+		linkDirectory(outside, join(mockProjectRepo.path, ".git"));
+		const warn = vi.fn();
+		vi.mocked(getGitCommonDir).mockClear();
+		vi.mocked(getGitDir).mockClear();
+
+		await cleanupProjectStaleLockArtifacts([mockProjectRepo.path], warn);
+		await cleanStaleIndexLockForWorktree(mockProjectRepo.path, warn);
+
+		expect(readdirSync(outside).sort()).toEqual(["index.lock", "quarterdeck-task-worktree-setup.lock"]);
+		expect(getGitCommonDir).not.toHaveBeenCalled();
+		expect(getGitDir).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("does not follow a redirected common directory from a primary checkout", async () => {
+		mkdirSync(join(mockProjectRepo.path, ".git"));
+		createStaleFile(mockRuntimeHome.path, "index.lock");
+		createStaleDir(mockRuntimeHome.path, "quarterdeck-task-worktree-setup.lock");
+		vi.mocked(getGitCommonDir).mockResolvedValueOnce(mockRuntimeHome.path);
+
+		await cleanupProjectStaleLockArtifacts([mockProjectRepo.path]);
+
+		expect(readdirSync(mockRuntimeHome.path).sort()).toEqual(["index.lock", "quarterdeck-task-worktree-setup.lock"]);
+	});
+
+	it.each(["container", "entry"])("does not follow a linked worktree admin %s", async (linked) => {
+		const worktrees = join(mockProjectRepo.path, ".git", "worktrees");
+		const externalWorktree = join(mockRuntimeHome.path, "task");
+		mkdirSync(externalWorktree);
+		createStaleFile(externalWorktree, "index.lock");
+		if (linked === "container") {
+			mkdirSync(join(mockProjectRepo.path, ".git"));
+			linkDirectory(mockRuntimeHome.path, worktrees);
+		} else {
+			mkdirSync(worktrees, { recursive: true });
+			linkDirectory(externalWorktree, join(worktrees, "task"));
+		}
+		const warn = vi.fn();
+
+		await cleanStaleGitIndexLocks([mockProjectRepo.path], warn);
+
+		expect(readdirSync(externalWorktree)).toEqual(["index.lock"]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("rechecks the admin directory after observing the lock file", async () => {
+		const common = join(realpathSync(mockProjectRepo.path), ".git");
+		const worktree = join(common, "worktrees", "task");
+		const moved = join(mockRuntimeHome.path, "moved-admin");
+		mkdirSync(worktree, { recursive: true });
+		const lock = createStaleFile(worktree, "index.lock");
+		const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+		let observations = 0;
+		vi.mocked(lstat).mockImplementation(async (path, options) => {
+			const stat = await actual.lstat(path, options);
+			if (path === lock && ++observations === 2) {
+				renameSync(worktree, moved);
+				linkDirectory(moved, worktree);
+			}
+			return stat;
+		});
+		try {
+			await cleanStaleGitIndexLocks([mockProjectRepo.path]);
+			expect(observations).toBe(2);
+			expect(readdirSync(moved)).toEqual(["index.lock"]);
+		} finally {
+			vi.mocked(lstat).mockReset();
+		}
+	});
+
+	it("leaves linked lock entries and non-empty setup directories untouched", async () => {
+		const common = join(mockProjectRepo.path, ".git");
+		const worktree = join(common, "worktrees", "task");
+		mkdirSync(worktree, { recursive: true });
+		const outside = createStaleDir(mockRuntimeHome.path, "outside");
+		const setup = createStaleDir(common, "quarterdeck-task-worktree-setup.lock");
+		createStaleFile(setup, "unexpected-file");
+		makeStale(setup);
+		linkDirectory(outside, join(worktree, "index.lock"));
+		if (process.platform !== "win32") {
+			const indexTarget = createStaleFile(outside, "external-index");
+			symlinkSync(indexTarget, join(common, "index.lock"));
+		}
+
+		await cleanupProjectStaleLockArtifacts([mockProjectRepo.path]);
+
+		expect(lstatSync(join(worktree, "index.lock")).isSymbolicLink()).toBe(true);
+		expect(readdirSync(setup)).toEqual(["unexpected-file"]);
+		if (process.platform !== "win32") expect(lstatSync(join(common, "index.lock")).isSymbolicLink()).toBe(true);
+	});
+
+	it.each([true, false])("only trusts a linked checkout with a matching backlink (%s)", async (matches) => {
+		const common = join(realpathSync(mockProjectRepo.path), ".git");
+		const admin = join(common, "worktrees", "task");
+		const checkout = join(realpathSync(mockRuntimeHome.path), "checkout");
+		const gitfile = join(checkout, ".git");
+		mkdirSync(admin, { recursive: true });
+		mkdirSync(checkout);
+		mkdirSync(join(common, "objects"));
+		mkdirSync(join(common, "refs"));
+		writeFileSync(join(common, "HEAD"), "ref: refs/heads/main\n");
+		writeFileSync(join(admin, "HEAD"), "ref: refs/heads/task\n");
+		writeFileSync(gitfile, `gitdir: ${admin}\n`);
+		const otherGitfile = join(checkout, "other.git");
+		writeFileSync(otherGitfile, `gitdir: ${admin}\n`);
+		writeFileSync(join(admin, "gitdir"), `${matches ? gitfile : otherGitfile}\n`);
+		writeFileSync(join(admin, "commondir"), "../..\n");
+		createStaleFile(common, "index.lock");
+		createStaleFile(admin, "index.lock");
+		const git = await vi.importActual<typeof GitUtils>("../../src/workdir/git-utils");
+		vi.mocked(getGitCommonDir)
+			.mockImplementationOnce(git.getGitCommonDir)
+			.mockImplementationOnce(git.getGitCommonDir);
+		vi.mocked(getGitDir).mockImplementationOnce(git.getGitDir).mockImplementationOnce(git.getGitDir);
+
+		await cleanStaleGitIndexLocks([checkout]);
+
+		expect(readdirSync(common).includes("index.lock")).toBe(!matches);
+		expect(readdirSync(admin).includes("index.lock")).toBe(!matches);
+		writeFileSync(join(admin, "index.lock"), "fresh");
+		await cleanStaleIndexLockForWorktree(checkout);
+		expect(readdirSync(admin).includes("index.lock")).toBe(!matches);
 	});
 
 	it("preserves repository locks after its source state-home admission is lost", async () => {

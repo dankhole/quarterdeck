@@ -9,6 +9,10 @@ import { UiPreferencesStore } from "../../src/config/ui-preferences-store";
 import { type DesktopBuildIdentity, desktopBuildsMatch } from "../../src/shared/desktop-installation-contract";
 import type { DesktopLaunchRequest } from "../../src/shared/desktop-launch-contract";
 
+import {
+	exerciseDesktopAgentDiscoveryRecovery,
+	prepareDesktopAgentDiscoveryRecovery,
+} from "./desktop-agent-discovery-recovery";
 import { exerciseDesktopAppearance } from "./desktop-appearance";
 import {
 	exerciseDesktopCompareWindow,
@@ -642,6 +646,7 @@ export async function runDesktopSmoke(options: {
 	fakePi?: boolean;
 	mainLoss?: boolean;
 	sessionRecovery?: boolean;
+	agentDiscoveryRecovery?: boolean;
 	windowsTerminalFocus?: boolean;
 	windowsTaskRelaunch?: boolean;
 	npmLaunch?: boolean;
@@ -669,6 +674,19 @@ export async function runDesktopSmoke(options: {
 		options.reviewTask;
 	const canRunHiddenFakeScenario =
 		!options.showWindow && (options.agentMode ?? "fake") === "fake" && !otherScenarioSelected;
+	if (
+		options.agentDiscoveryRecovery &&
+		(!canRunHiddenFakeScenario ||
+			options.startup ||
+			options.taskWorkspace ||
+			options.windowsTaskRelaunch ||
+			options.appearance ||
+			options.includeAgent !== false ||
+			process.platform !== "darwin")
+	)
+		throw new Error(
+			"--agent-discovery-recovery requires hidden macOS, --no-agent, fake mode, and no other scenario.",
+		);
 	if (
 		options.startup &&
 		(!canRunHiddenFakeScenario ||
@@ -818,6 +836,9 @@ export async function runDesktopSmoke(options: {
 		const recoverySeed = options.sessionRecovery
 			? await driver.prepareFixture(() => prepareDesktopSessionRecovery(fixture))
 			: null;
+		const discoveryRecovery = options.agentDiscoveryRecovery
+			? await driver.prepareFixture(() => prepareDesktopAgentDiscoveryRecovery(fixture))
+			: null;
 		const runsProductCoverage =
 			(options.agentMode ?? "fake") === "fake" &&
 			options.includeAgent !== false &&
@@ -869,7 +890,8 @@ export async function runDesktopSmoke(options: {
 				return dirty ? stageDesktopCompareChange(driver) : undefined;
 			});
 		}
-		let page = options.startup ? await driver.launch({ onboardingSeeded: true }) : await driver.launch();
+		let page =
+			options.startup || discoveryRecovery ? await driver.launch({ onboardingSeeded: true }) : await driver.launch();
 		// A startup sample must observe the original document, never a project opened by the driver.
 		const board = options.startup
 			? {
@@ -882,9 +904,12 @@ export async function runDesktopSmoke(options: {
 			await exerciseDesktopSessionRecovery(page, driver, recoverySeed);
 		} else if (!board) {
 			await desktopSettingsButton(page).waitFor({ state: "visible", timeout: 45_000 });
-			await dismissDesktopOnboarding(page);
-			if (npmPreparation) await assertDesktopNpmInitialProject(page, fixture);
-			else await openDesktopPrimaryProject(page);
+			// Discovery recovery must see the initial UI without auto-dismissing onboarding.
+			if (!discoveryRecovery) {
+				await dismissDesktopOnboarding(page);
+				if (npmPreparation) await assertDesktopNpmInitialProject(page, fixture);
+				else await openDesktopPrimaryProject(page);
+			}
 		}
 		await assertRendererIsolation(page);
 		await driver.markReady();
@@ -901,6 +926,9 @@ export async function runDesktopSmoke(options: {
 			startup = { first, variant, buildId: build.buildId, runId: fixture.manifest.runId, ...board, ...navigation };
 			await driver.inspect("completed");
 		} else if (recoverySeed) {
+			await driver.inspect("completed");
+		} else if (discoveryRecovery) {
+			await exerciseDesktopAgentDiscoveryRecovery(page, driver, discoveryRecovery);
 			await driver.inspect("completed");
 		} else if (npmPreparation) {
 			await exerciseDesktopNpmLaunch(page, driver, npmPreparation);

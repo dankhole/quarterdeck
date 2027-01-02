@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { desktopEnvironmentFailureReasonSchema } from "../../shared/desktop-environment-contract.js";
 import { runtimeShutdownOutcomeSchema } from "./runtime-shutdown.js";
 
 export const desktopDiagnosticSurfaceSchema = z.enum([
@@ -75,6 +76,9 @@ export const desktopDiagnosticEventSchema = z.discriminatedUnion("kind", [
 				])
 				.optional(),
 			environmentSource: z.enum(["inherited", "login-shell", "fallback"]).optional(),
+			environmentFailureReason: desktopEnvironmentFailureReasonSchema.optional(),
+			shellExitedBeforeTimeout: z.boolean().optional(),
+			shellCleanup: z.enum(["not_needed", "stopped", "unconfirmed"]).optional(),
 			windowsShutdownOrderConfigured: z.boolean().optional(),
 			durationMs: z.number().nonnegative().max(86_400_000).optional(),
 		})

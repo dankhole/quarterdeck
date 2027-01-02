@@ -3,6 +3,7 @@ import { Check, GitBranch, LockKeyhole, Sparkles } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/components/ui/cn";
 import type { RuntimeAgentDefinition, RuntimeAgentId, RuntimeConfigResponse } from "@/runtime/types";
+import { taskAgentAvailabilityLabel } from "@/utils/task-agent-display";
 import { toErrorMessage } from "@/utils/to-error-message";
 
 interface OnboardingSlide {
@@ -73,17 +74,20 @@ function formatEnvironmentCommand(
 	return runtimePlatform === "windows" ? `$env:${name} = "${value}"` : `export ${name}=${value}`;
 }
 
-function getAgentStatusBadge(agent: Pick<RuntimeAgentDefinition, "status" | "installed">): {
+function getAgentStatusBadge(agent: Pick<RuntimeAgentDefinition, "status" | "installed" | "availabilityReason">): {
 	label: string;
 	statusClassName: string;
 } {
 	if (agent.status === "installed" && agent.installed) {
 		return { label: "CLI ready", statusClassName: "bg-status-green/10 text-status-green" };
 	}
-	if (agent.status === "upgrade_required") {
-		return { label: "Upgrade required", statusClassName: "bg-status-orange/10 text-status-orange" };
-	}
-	return { label: "Not installed", statusClassName: "bg-surface-3 text-readable-gray" };
+	return {
+		label: taskAgentAvailabilityLabel(agent),
+		statusClassName:
+			agent.status === "upgrade_required"
+				? "bg-status-orange/10 text-status-orange"
+				: "bg-surface-3 text-readable-gray",
+	};
 }
 
 const SAFE_DEFAULTS = [
@@ -236,6 +240,7 @@ export function TaskStartAgentOnboardingCarousel({
 							: (catalogEntry?.apiKeySignInCommand ?? null),
 					authStatusCommand: catalogEntry?.authStatusCommand ?? null,
 					status: configuredAgent?.status ?? "missing",
+					availabilityReason: configuredAgent?.availabilityReason,
 					statusMessage: configuredAgent?.statusMessage ?? null,
 					installed: configuredAgent?.installed ?? false,
 				};
@@ -366,7 +371,10 @@ export function TaskStartAgentOnboardingCarousel({
 								) : null}
 							</p>
 							<div className="mt-2 space-y-1">
-								{agent.status !== "installed" && agent.installCommand ? (
+								{agent.status !== "installed" &&
+								agent.availabilityReason !== "probe_timeout" &&
+								agent.availabilityReason !== "probe_failed" &&
+								agent.installCommand ? (
 									<AgentSetupCommand label="Install" command={agent.installCommand} />
 								) : null}
 								{agent.signInCommand ? (
@@ -389,7 +397,8 @@ export function TaskStartAgentOnboardingCarousel({
 					))}
 					<p className="m-0 rounded-md border border-border bg-surface-2 p-2 text-[11px] text-readable-gray">
 						“CLI ready” verifies the executable and supported version, not provider credentials. Finish sign-in
-						before starting a task. Restart Quarterdeck after installing a CLI so it inherits your updated PATH.
+						before starting a task. If an installed CLI is unavailable, see Settings → Runtime environment for
+						recovery steps.
 					</p>
 				</div>
 			) : currentSlide.kind === "safe-defaults" ? (

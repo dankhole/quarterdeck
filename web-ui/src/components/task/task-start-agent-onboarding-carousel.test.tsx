@@ -57,6 +57,9 @@ describe("TaskStartAgentOnboardingCarousel", () => {
 
 		expect(container.textContent).toContain("Set up a coding agent");
 		expect(container.textContent).toContain("CLI ready");
+		expect(container.textContent).toContain("Unavailable");
+		expect(container.textContent).not.toContain("Not installed");
+		expect(container.textContent).toContain("Settings → Runtime environment");
 		expect(container.textContent).toContain("claude auth status");
 		expect(container.textContent).toContain("codex login status");
 		expect(container.textContent).toContain("printenv OPENAI_API_KEY | codex login --with-api-key");
@@ -65,6 +68,28 @@ describe("TaskStartAgentOnboardingCarousel", () => {
 		);
 		expect(container.textContent).toContain("not provider credentials");
 		expect(container.textContent).not.toContain("Add onboarding media");
+	});
+
+	it("does not suggest reinstalling Pi after a transient timeout", async () => {
+		await act(async () =>
+			root.render(
+				<TaskStartAgentOnboardingCarousel
+					selectedAgentId="pi"
+					agents={[
+						createTestAgentDef("pi", {
+							installed: false,
+							status: "missing",
+							availabilityReason: "probe_timeout",
+						}),
+					]}
+					llmConfigured={false}
+					runtimePlatform="mac"
+					activeSlideIndex={0}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("Check timed out");
+		expect(container.textContent).not.toContain("@earendil-works/pi-coding-agent@");
 	});
 
 	it("explains the defaults that apply to the first task", async () => {

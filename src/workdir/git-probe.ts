@@ -1,22 +1,16 @@
-import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
-
 import type { RuntimeGitSyncSummary } from "../core";
-import { limitBulkFsCall } from "../fs/bulk-fs-limit";
 import {
-	GIT_INSPECTION_OPTIONS,
-	type RunGitOptions,
-	resolveRepoRoot,
-	runGit,
-	splitNullSeparatedGitOutput,
-} from "./git-utils";
-
-interface GitPathFingerprint {
-	path: string;
-	size: number | null;
-	mtimeMs: number | null;
-	ctimeMs: number | null;
-}
+	buildCheckoutPathFingerprints,
+	buildFingerprintToken,
+	canCountUntrackedLines,
+	createCheckoutPathResolver,
+	fingerprintMetadataToken,
+	type GitPathFingerprint,
+	readUntrackedLineCount,
+	resolveCheckoutRoot,
+	UNTRACKED_LINE_COUNT_FILE_CAP,
+} from "./checkout-file";
+import { GIT_INSPECTION_OPTIONS, type RunGitOptions, runGit, splitNullSeparatedGitOutput } from "./git-utils";
 
 export interface GitWorkdirProbe {
 	repoRoot: string;
@@ -29,13 +23,6 @@ export interface GitWorkdirProbe {
 	untrackedPaths: string[];
 	pathFingerprints: GitPathFingerprint[];
 	stateToken: string;
-}
-
-function countLines(text: string): number {
-	if (!text) {
-		return 0;
-	}
-	return text.split("\n").length;
 }
 
 function parseNumstatTotals(output: string): { additions: number; deletions: number } {
@@ -71,37 +58,6 @@ function parseAheadBehindCounts(output: string): { aheadCount: number; behindCou
 	};
 }
 
-function buildFingerprintToken(fingerprints: GitPathFingerprint[]): string {
-	return fingerprints
-		.map((entry) => `${entry.path}\t${entry.size ?? "null"}\t${entry.mtimeMs ?? "null"}\t${entry.ctimeMs ?? "null"}`)
-		.join("\n");
-}
-
-async function buildPathFingerprints(repoRoot: string, paths: string[]): Promise<GitPathFingerprint[]> {
-	const uniqueSortedPaths = Array.from(new Set(paths)).sort((left, right) => left.localeCompare(right));
-	return await Promise.all(
-		uniqueSortedPaths.map(async (path) => {
-			try {
-				// Only the stat call itself holds a limiter slot; the fan-out above stays unbounded.
-				const fileStat = await limitBulkFsCall(() => stat(join(repoRoot, path)));
-				return {
-					path,
-					size: fileStat.size,
-					mtimeMs: fileStat.mtimeMs,
-					ctimeMs: fileStat.ctimeMs,
-				} satisfies GitPathFingerprint;
-			} catch {
-				return {
-					path,
-					size: null,
-					mtimeMs: null,
-					ctimeMs: null,
-				} satisfies GitPathFingerprint;
-			}
-		}),
-	);
-}
-
 function pathAfterSpaceDelimitedFields(record: string, fieldCount: number): string | null {
 	let delimiterIndex = -1;
 	for (let index = 0; index < fieldCount; index += 1) {
@@ -132,7 +88,7 @@ export async function probeGitWorkdirState(
 	cwd: string,
 	options: RunGitOptions = GIT_INSPECTION_OPTIONS,
 ): Promise<GitWorkdirProbe> {
-	const repoRoot = await resolveRepoRoot(cwd, options);
+	const repoRoot = await resolveCheckoutRoot(cwd, options);
 	const statusResult = await runGit(
 		repoRoot,
 		["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
@@ -226,7 +182,7 @@ export async function probeGitWorkdirState(
 		const result = await runGit(repoRoot, ["--no-optional-locks", "rev-parse", "--verify", "HEAD"], options);
 		headCommit = result.ok && result.stdout ? result.stdout : null;
 	}
-	const fingerprints = await buildPathFingerprints(repoRoot, fingerprintPaths);
+	const fingerprints = await buildCheckoutPathFingerprints(repoRoot, fingerprintPaths);
 
 	return {
 		repoRoot,
@@ -251,23 +207,10 @@ export async function probeGitWorkdirState(
 	};
 }
 
-const untrackedLineCountCache = new Map<string, { mtimeMs: number; lineCount: number }>();
+const untrackedLineCountCache = new Map<string, { metadataToken: string; lineCount: number }>();
 const UNTRACKED_CACHE_MAX_SIZE = 2_000;
 
-/** Files at or above this size are not read for line counting; see `countUntrackedAdditions`. */
-const UNTRACKED_LINE_COUNT_SIZE_CAP_BYTES = 1024 * 1024;
-/** Above this many untracked files, line counting is skipped entirely for the whole poll. */
-const UNTRACKED_LINE_COUNT_FILE_CAP = 2_000;
-
-/**
- * Counts added lines across untracked files for the sync summary's additions
- * total. Bounded two ways so a large or unusual working tree can't flood the
- * shared fs thread pool or block a metadata poll on full-file reads: counting
- * is skipped outright above `UNTRACKED_LINE_COUNT_FILE_CAP` untracked files,
- * and per file above `UNTRACKED_LINE_COUNT_SIZE_CAP_BYTES` (checked against
- * the fingerprint size already fetched, no extra stat). Skipped files report
- * 0, the same "unknown" value an unreadable file already reports below.
- */
+/** Unknown, non-regular and oversized files contribute no additions. */
 async function countUntrackedAdditions(
 	repoRoot: string,
 	untrackedPaths: string[],
@@ -277,36 +220,26 @@ async function countUntrackedAdditions(
 		return 0;
 	}
 	const fingerprintByPath = new Map(fingerprints.map((fp) => [fp.path, fp]));
+	const resolveCheckoutPath = createCheckoutPathResolver(repoRoot);
 	const counts = await Promise.all(
 		untrackedPaths.map(async (relativePath) => {
-			const absolutePath = join(repoRoot, relativePath);
 			const fp = fingerprintByPath.get(relativePath);
-			if (fp?.size != null && fp.size > UNTRACKED_LINE_COUNT_SIZE_CAP_BYTES) {
-				return 0;
+			if (!canCountUntrackedLines(fp)) return 0;
+			const absolutePath = await resolveCheckoutPath(relativePath);
+			if (absolutePath === null) return 0;
+
+			const metadataToken = fingerprintMetadataToken(fp);
+			const cached = untrackedLineCountCache.get(absolutePath);
+			if (cached?.metadataToken === metadataToken) return cached.lineCount;
+
+			const lineCount = await readUntrackedLineCount(repoRoot, absolutePath, fp);
+			if (lineCount === null) return 0;
+			if (untrackedLineCountCache.size >= UNTRACKED_CACHE_MAX_SIZE) {
+				const firstKey = untrackedLineCountCache.keys().next().value;
+				if (firstKey !== undefined) untrackedLineCountCache.delete(firstKey);
 			}
-			if (fp?.mtimeMs != null) {
-				const cached = untrackedLineCountCache.get(absolutePath);
-				if (cached && cached.mtimeMs === fp.mtimeMs) {
-					return cached.lineCount;
-				}
-			}
-			try {
-				// Only the read itself holds a limiter slot; the fan-out above stays unbounded.
-				const contents = await limitBulkFsCall(() => readFile(absolutePath, "utf8"));
-				const lineCount = countLines(contents);
-				if (fp?.mtimeMs != null) {
-					if (untrackedLineCountCache.size >= UNTRACKED_CACHE_MAX_SIZE) {
-						const firstKey = untrackedLineCountCache.keys().next().value;
-						if (firstKey !== undefined) {
-							untrackedLineCountCache.delete(firstKey);
-						}
-					}
-					untrackedLineCountCache.set(absolutePath, { mtimeMs: fp.mtimeMs, lineCount });
-				}
-				return lineCount;
-			} catch {
-				return 0;
-			}
+			untrackedLineCountCache.set(absolutePath, { metadataToken, lineCount });
+			return lineCount;
 		}),
 	);
 	return counts.reduce((total, value) => total + value, 0);

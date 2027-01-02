@@ -46,32 +46,39 @@ export function normalizeTaskAgentId(value: string): RuntimeAgentId | null {
 	return TASK_AGENT_ORDER.includes(value as RuntimeAgentId) ? (value as RuntimeAgentId) : null;
 }
 
-export function resolveTaskCreateAgentId({
-	rememberedAgentId,
-	fallbackAgentId,
-	availableAgentIds,
-}: {
-	rememberedAgentId: RuntimeAgentId | null;
-	fallbackAgentId: RuntimeAgentId;
-	availableAgentIds?: readonly RuntimeAgentId[] | null;
-}): RuntimeAgentId {
-	if (!rememberedAgentId) {
-		return fallbackAgentId;
+export function taskAgentAvailabilityLabel(
+	agent: Pick<RuntimeAgentDefinition, "status" | "installed" | "availabilityReason">,
+): string {
+	if (agent.installed) return "Ready";
+	switch (agent.availabilityReason) {
+		case "probe_timeout":
+			return "Check timed out";
+		case "probe_failed":
+			return "Check failed";
+		case "feature_missing":
+			return "Update required";
+		case "unsupported_version":
+			return "Unsupported version";
+		case "missing":
+			return "Not found";
+		default:
+			return agent.status === "upgrade_required" ? "Upgrade required" : "Unavailable";
 	}
-	if (availableAgentIds && !availableAgentIds.includes(rememberedAgentId)) {
-		return fallbackAgentId;
-	}
-	return rememberedAgentId;
 }
 
-export function resolveTaskAgentFallbackId(
-	config: Pick<RuntimeConfigResponse, "selectedAgentId" | "agents"> | null | undefined,
-): RuntimeAgentId {
-	const selectedAgentId = config?.selectedAgentId ?? "claude";
-	const selectedAgent = config?.agents.find((agent) => agent.id === selectedAgentId) ?? null;
-	if (selectedAgent?.installed) {
-		return selectedAgent.id;
-	}
-	const firstInstalledAgent = sortTaskAgentOptions(config?.agents ?? []).find((agent) => agent.installed);
-	return firstInstalledAgent?.id ?? selectedAgentId;
+export type TaskAgentConfig = Pick<RuntimeConfigResponse, "selectedAgentId" | "agents">;
+
+/** A display fallback is not a preference write or permission to launch. */
+export function resolveTaskAgentChoice(
+	config: TaskAgentConfig | null | undefined,
+	rememberedId?: RuntimeAgentId | null,
+) {
+	const preferredId = rememberedId ?? config?.selectedAgentId ?? "claude";
+	const agents = config?.agents ?? [];
+	const preferred = agents.find((agent) => agent.id === preferredId);
+	const selected = agents.find((agent) => agent.id === config?.selectedAgentId && agent.installed);
+	const effectiveId = preferred?.installed
+		? preferredId
+		: (selected?.id ?? sortTaskAgentOptions(agents).find((agent) => agent.installed)?.id ?? preferredId);
+	return { preferred, effectiveId };
 }

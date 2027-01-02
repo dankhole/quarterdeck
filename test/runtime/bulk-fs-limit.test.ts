@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fsCalls = vi.hoisted(() => ({ active: 0, peak: 0, readFileCalls: [] as string[] }));
+const fsCalls = vi.hoisted(() => ({ active: 0, peak: 0, openCalls: [] as string[] }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof FsPromises>();
@@ -22,8 +22,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		};
 	return {
 		...actual,
-		stat: tracked(actual.stat),
-		readFile: tracked(actual.readFile, (path) => fsCalls.readFileCalls.push(String(path))),
+		lstat: tracked(actual.lstat),
+		open: tracked(actual.open, (path) => fsCalls.openCalls.push(String(path))),
 	};
 });
 
@@ -41,7 +41,7 @@ beforeEach(() => {
 	temp = createTempDir("quarterdeck-bulk-fs-limit-");
 	fsCalls.active = 0;
 	fsCalls.peak = 0;
-	fsCalls.readFileCalls = [];
+	fsCalls.openCalls = [];
 });
 
 afterEach(() => {
@@ -56,7 +56,7 @@ function writeUntrackedFiles(repoPath: string, count: number, linesPerFile = 3):
 }
 
 describe("bulk fs limiter", () => {
-	it("caps in-flight stat/readFile calls across git-probe and get-workdir-changes fan-out", async () => {
+	it("caps in-flight lstat/open calls across git-probe and get-workdir-changes fan-out", async () => {
 		const repoA = join(temp.path, "repo-a");
 		const repoB = join(temp.path, "repo-b");
 		mkdirSync(repoA, { recursive: true });
@@ -74,11 +74,12 @@ describe("bulk fs limiter", () => {
 		// process-wide limiter, so the combined peak must still stay bounded.
 		await Promise.all([getGitSyncSummary(repoA), getWorkdirChanges(repoB)]);
 
+		expect(fsCalls.openCalls).toHaveLength(60);
 		expect(fsCalls.peak).toBeGreaterThan(0);
 		expect(fsCalls.peak).toBeLessThanOrEqual(BULK_FS_CONCURRENCY);
 	});
 
-	it("skips line counting and reports 0 additions for untracked files at or above the size cap", async () => {
+	it("skips line counting and reports 0 additions for untracked files above the size cap", async () => {
 		const repoPath = join(temp.path, "repo");
 		mkdirSync(repoPath, { recursive: true });
 		initGitRepository(repoPath);
@@ -92,7 +93,7 @@ describe("bulk fs limiter", () => {
 		const changes = await getWorkdirChanges(repoPath);
 		const bigFile = changes.files.find((file) => file.path === "big.txt");
 		expect(bigFile).toMatchObject({ status: "untracked", additions: 0 });
-		expect(fsCalls.readFileCalls.some((path) => path.includes("big.txt"))).toBe(false);
+		expect(fsCalls.openCalls.some((path) => path.includes("big.txt"))).toBe(false);
 
 		const summary = await getGitSyncSummary(repoPath);
 		// Only the small tracked-file edit contributes; the oversized untracked
@@ -114,7 +115,7 @@ describe("bulk fs limiter", () => {
 		const untrackedFiles = changes.files.filter((file) => file.status === "untracked");
 		expect(untrackedFiles.length).toBe(UNTRACKED_LINE_COUNT_FILE_CAP + 1);
 		expect(untrackedFiles.every((file) => file.additions === 0)).toBe(true);
-		expect(fsCalls.readFileCalls.some((path) => path.includes("untracked-"))).toBe(false);
+		expect(fsCalls.openCalls.some((path) => path.includes("untracked-"))).toBe(false);
 
 		const probe = await probeGitWorkdirState(repoPath);
 		expect(probe.untrackedPaths.length).toBe(UNTRACKED_LINE_COUNT_FILE_CAP + 1);

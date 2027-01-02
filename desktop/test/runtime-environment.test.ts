@@ -36,7 +36,12 @@ async function fixture() {
 	const root = windows ? "/synthetic" : diskRoot;
 	const home = join(root, "home with spaces");
 	const discovered = join(home, ".local", "bin");
-	if (!windows) await mkdir(discovered, { recursive: true });
+	const piBin = join(home, ".pi", "agent", "bin");
+	const pi = join(piBin, "pi");
+	if (!windows) {
+		await Promise.all([mkdir(discovered, { recursive: true }), mkdir(piBin, { recursive: true })]);
+		await writeFile(pi, "Synthetic Pi launcher; do not execute.\n", { mode: 0o700 });
+	}
 	const nodePath = join(root, "bundled", "bin", "node");
 	const getLoginShell = vi.fn(() => "/bin/zsh");
 	const spawnCapture = vi.fn(() => {
@@ -45,13 +50,14 @@ async function fixture() {
 	return {
 		root,
 		discovered,
+		piBin,
 		options: {
 			userDataPath: join(diskRoot, "app-data"),
 			executableDiscovery: windows
 				? {
 						fileSystem: {
 							isDirectory: async (directory: string) => directory === discovered,
-							isExecutableFile: async () => false,
+							isExecutableFile: async (file: string) => file === pi,
 							readDirectory: async () => null,
 							readRegularFile: async () => null,
 						},
@@ -66,11 +72,27 @@ async function fixture() {
 	};
 }
 
+// Keep the production supervisor and private pipes. Replace only the user's login shell.
+function successfulCapture() {
+	return vi.fn((_executable: string, args: string[], options: SpawnOptions) =>
+		spawn(
+			process.execPath,
+			[
+				...args.slice(0, 3),
+				process.execPath,
+				"-e",
+				"require('node:fs').writeSync(3, 'PATH=/synthetic/login/bin\\0CUSTOM_VALUE=imported\\0NODE_OPTIONS=--inspect\\0')",
+			],
+			options,
+		),
+	);
+}
+
 describe("desktop runtime environment composition", () => {
-	it.each(["absent", "legacy"])(
+	it.skipIf(process.platform === "win32").each(["absent", "legacy"])(
 		"imports the login shell for %s saved preferences on ordinary desktop startup",
 		async (saved) => {
-			const { options, discovered } = await fixture();
+			const { options, discovered, piBin } = await fixture();
 			if (saved === "legacy") {
 				const directory = join(options.userDataPath, "environment-preferences");
 				await mkdir(directory, { recursive: true });
@@ -79,18 +101,14 @@ describe("desktop runtime environment composition", () => {
 					JSON.stringify({ version: 1, extraExecutableDirectories: [] }),
 				);
 			}
-			const spawnCapture = vi.fn((_executable: string, _args: string[], captureOptions: SpawnOptions) =>
-				spawn(
-					process.execPath,
-					["-e", "require('node:fs').writeSync(3, 'PATH=/synthetic/login/bin\\0CUSTOM_VALUE=imported\\0')"],
-					captureOptions,
-				),
-			);
+			const spawnCapture = successfulCapture();
 			const result = await resolveOnMac({ ...options, spawnCapture });
 			expect(result.source).toBe("login-shell");
 			expect(result.preferences.importLoginShellEnvironment).toBe(true);
-			expect(result.environment.PATH?.split(":")).toContain("/synthetic/login/bin");
-			expect(result.environment.PATH?.split(":")).not.toContain(discovered);
+			const paths = result.environment.PATH?.split(":") ?? [];
+			expect(paths).toContain("/synthetic/login/bin");
+			expect(paths.indexOf(discovered)).toBeGreaterThan(paths.indexOf("/synthetic/login/bin"));
+			expect(paths.indexOf(piBin)).toBeGreaterThan(paths.indexOf(discovered));
 			expect(result.environment.CUSTOM_VALUE).toBe("imported");
 			expect(options.getLoginShell).toHaveBeenCalledOnce();
 			expect(spawnCapture).toHaveBeenCalledOnce();
@@ -113,48 +131,42 @@ describe("desktop runtime environment composition", () => {
 		expect(options.spawnCapture).not.toHaveBeenCalled();
 	});
 
-	it("applies saved mode and folder precedence on each startup or guarded refresh", async () => {
-		const { options, root } = await fixture();
-		const override = join(root, "manual tools");
-		await writeDesktopEnvironmentPreferences(options.userDataPath, {
-			version: 1,
-			extraExecutableDirectories: [override],
-			importLoginShellEnvironment: true,
-		});
-		const spawnCapture = vi.fn((_executable: string, _args: string[], captureOptions: SpawnOptions) =>
-			spawn(
-				process.execPath,
-				[
-					"-e",
-					"require('node:fs').writeSync(3, 'PATH=/synthetic/login/bin\\0CUSTOM_VALUE=imported\\0NODE_OPTIONS=--inspect\\0')",
-				],
-				captureOptions,
-			),
-		);
-		const first = await resolveOnMac({ ...options, spawnCapture });
-		expect(first.source).toBe("login-shell");
-		expect(first.preferences.importLoginShellEnvironment).toBe(true);
-		expect(first.environment.PATH?.split(":").slice(0, 3)).toEqual([
-			join(root, "bundled", "bin"),
-			override,
-			"/synthetic/login/bin",
-		]);
-		expect(first.environment.CUSTOM_VALUE).toBe("imported");
-		expect(first.environment.NODE_OPTIONS).toBeUndefined();
-		expect(spawnCapture).toHaveBeenCalledOnce();
-		await writeDesktopEnvironmentPreferences(options.userDataPath, {
-			...first.preferences,
-			importLoginShellEnvironment: false,
-		});
-		const refreshed = await resolveOnMac(options);
-		expect(refreshed.source).toBe("inherited");
-		expect(refreshed.environment.CUSTOM_VALUE).toBe("synthetic");
-		expect(refreshed.environment.PATH?.split(":")[1]).toBe(override);
-		expect(options.spawnCapture).not.toHaveBeenCalled();
-	});
+	it.skipIf(process.platform === "win32")(
+		"applies saved mode and folder precedence on each startup or guarded refresh",
+		async () => {
+			const { options, root } = await fixture();
+			const override = join(root, "manual tools");
+			await writeDesktopEnvironmentPreferences(options.userDataPath, {
+				version: 1,
+				extraExecutableDirectories: [override],
+				importLoginShellEnvironment: true,
+			});
+			const spawnCapture = successfulCapture();
+			const first = await resolveOnMac({ ...options, spawnCapture });
+			expect(first.source).toBe("login-shell");
+			expect(first.preferences.importLoginShellEnvironment).toBe(true);
+			expect(first.environment.PATH?.split(":").slice(0, 3)).toEqual([
+				join(root, "bundled", "bin"),
+				override,
+				"/synthetic/login/bin",
+			]);
+			expect(first.environment.CUSTOM_VALUE).toBe("imported");
+			expect(first.environment.NODE_OPTIONS).toBeUndefined();
+			expect(spawnCapture).toHaveBeenCalledOnce();
+			await writeDesktopEnvironmentPreferences(options.userDataPath, {
+				...first.preferences,
+				importLoginShellEnvironment: false,
+			});
+			const refreshed = await resolveOnMac(options);
+			expect(refreshed.source).toBe("inherited");
+			expect(refreshed.environment.CUSTOM_VALUE).toBe("synthetic");
+			expect(refreshed.environment.PATH?.split(":")[1]).toBe(override);
+			expect(options.spawnCapture).not.toHaveBeenCalled();
+		},
+	);
 
-	it("preserves capture cleanup and saved mode when login-shell import fails", async () => {
-		const { options, root } = await fixture();
+	it("uses the disabled-mode PATH with saved overrides while preserving capture failure status", async () => {
+		const { options, root, discovered, piBin } = await fixture();
 		const override = join(root, "tools");
 		await writeDesktopEnvironmentPreferences(options.userDataPath, {
 			version: 1,
@@ -168,7 +180,22 @@ describe("desktop runtime environment composition", () => {
 			processCleanup: "not_needed",
 			preferences: { importLoginShellEnvironment: true },
 		});
-		expect(result.environment.PATH?.split(":")[1]).toBe(override);
+		expect(result.environment.PATH?.split(":").slice(0, 6)).toEqual([
+			join(root, "bundled", "bin"),
+			override,
+			"/synthetic/inherited",
+			discovered,
+			piBin,
+			"/usr/local/bin",
+		]);
+		await writeDesktopEnvironmentPreferences(options.userDataPath, {
+			...result.preferences,
+			importLoginShellEnvironment: false,
+		});
+		const disabled = await resolveOnMac(options);
+		expect(disabled.source).toBe("inherited");
+		expect(disabled.environment).toEqual(result.environment);
+		expect(options.spawnCapture).toHaveBeenCalledOnce();
 	});
 
 	it("keeps synthetic labs isolated even with a saved shell import preference", async () => {

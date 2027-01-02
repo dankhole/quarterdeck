@@ -1,4 +1,5 @@
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
+import type { DesktopBridge } from "../../src/shared/desktop-bridge-contract";
 import {
 	type DesktopEnvironmentBridge,
 	desktopEnvironmentSnapshotSchema,
@@ -6,7 +7,7 @@ import {
 import type { DesktopLabDriver } from "./desktop-driver";
 import { desktopSettingsButton, openDesktopSettings } from "./desktop-settings";
 
-async function readEnvironment(page: Page) {
+export async function readDesktopEnvironment(page: Page) {
 	return desktopEnvironmentSnapshotSchema.parse(
 		await page.evaluate(async () => {
 			const bridge = Reflect.get(globalThis, "quarterdeckDesktopEnvironment") as
@@ -25,7 +26,7 @@ async function waitForImportChoice(page: Page, enabled: boolean): Promise<void> 
 	const deadline = Date.now() + 10_000;
 	while (Date.now() < deadline) {
 		if (
-			(await readEnvironment(page)).preferences?.importLoginShellEnvironment === enabled &&
+			(await readDesktopEnvironment(page)).preferences?.importLoginShellEnvironment === enabled &&
 			(await checkbox.isEnabled()) &&
 			(await checkbox.isChecked()) === enabled
 		)
@@ -35,9 +36,35 @@ async function waitForImportChoice(page: Page, enabled: boolean): Promise<void> 
 	throw new Error("Desktop Settings did not persist the shell-import choice.");
 }
 
+export function readEnvironmentGeneration(page: Page) {
+	return page.evaluate(() => {
+		const bridge = Reflect.get(globalThis, "quarterdeckDesktop") as DesktopBridge | undefined;
+		return bridge?.bootstrap.runtimeGeneration;
+	});
+}
+
+/** The button must replace the runtime behind the same Electron page, not only close Settings. */
+export async function refreshDesktopEnvironment(page: Page, settings: Locator) {
+	const before = await readEnvironmentGeneration(page);
+	if (!before) throw new Error("Environment refresh requires an admitted desktop document.");
+	await settings.getByRole("button", { name: "Refresh environment now", exact: true }).click();
+	await page.waitForFunction(
+		(previous) => {
+			const bridge = Reflect.get(globalThis, "quarterdeckDesktop") as DesktopBridge | undefined;
+			return Boolean(bridge?.bootstrap.runtimeGeneration && bridge.bootstrap.runtimeGeneration !== previous);
+		},
+		before,
+		{ timeout: 45_000, polling: 100 },
+	);
+	await desktopSettingsButton(page).waitFor({ state: "visible" });
+	const after = await readEnvironmentGeneration(page);
+	if (!after || after === before) throw new Error("Environment refresh did not retain the new runtime generation.");
+	return { before, after };
+}
+
 /** Synthetic packaged proof of the real preload, native preference owner, and guarded refresh path. */
 export async function exerciseDesktopEnvironmentSettings(page: Page, driver: DesktopLabDriver): Promise<void> {
-	const initial = await readEnvironment(page);
+	const initial = await readDesktopEnvironment(page);
 	if (initial.ownership !== "owned" || initial.preferences?.importLoginShellEnvironment !== true)
 		throw new Error("A new desktop fixture did not default to login-shell environment import.");
 
@@ -64,23 +91,8 @@ export async function exerciseDesktopEnvironmentSettings(page: Page, driver: Des
 	await waitForImportChoice(page, true);
 	await driver.inspect("environment-settings-saved");
 
-	const generation = await page.evaluate(() => {
-		const bridge = Reflect.get(globalThis, "quarterdeckDesktop") as { bootstrap: { runtimeGeneration: string } };
-		return bridge.bootstrap.runtimeGeneration;
-	});
-	await settings.getByRole("button", { name: "Refresh environment now", exact: true }).click();
-	await page.waitForFunction(
-		(previous) => {
-			const bridge = Reflect.get(globalThis, "quarterdeckDesktop") as
-				| { bootstrap: { runtimeGeneration: string } }
-				| undefined;
-			return bridge && bridge.bootstrap.runtimeGeneration !== previous;
-		},
-		generation,
-		{ timeout: 45_000 },
-	);
-	await desktopSettingsButton(page).waitFor({ state: "visible" });
-	const refreshed = await readEnvironment(page);
+	await refreshDesktopEnvironment(page, settings);
+	const refreshed = await readDesktopEnvironment(page);
 	if (refreshed.ownership !== "owned" || refreshed.appliedImportLoginShellEnvironment !== true)
 		throw new Error("Guarded desktop refresh did not apply the saved environment choice.");
 	await driver.inspect("environment-settings-refreshed");

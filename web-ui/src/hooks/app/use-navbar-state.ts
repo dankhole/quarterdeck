@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { useRememberedTaskAgentId } from "@/hooks/settings/use-remembered-task-agent";
+import { useDesktopEnvironmentSnapshot } from "@/providers/desktop-environment-provider";
 import { getTaskAgentNavbarHint } from "@/runtime/native-agent";
 import type { RuntimeConfigResponse, RuntimeTaskRepositoryInfoResponse } from "@/runtime/types";
 import type { CardSelection, ReviewTaskWorktreeSnapshot } from "@/types";
@@ -45,11 +47,14 @@ export function useNavbarState({
 	isAwaitingProjectSnapshot,
 	isProjectMetadataPending,
 }: UseNavbarStateInput): UseNavbarStateResult {
-	const runtimeHint = useMemo(() => {
-		return getTaskAgentNavbarHint(runtimeProjectConfig, {
-			shouldUseNavigationPath,
-		});
-	}, [runtimeProjectConfig, shouldUseNavigationPath]);
+	// The applied environment belongs to this desktop document, not the active project.
+	const environment = useDesktopEnvironmentSnapshot();
+	const rememberedAgentId = useRememberedTaskAgentId();
+	const navbarRuntimeHint = getTaskAgentNavbarHint(runtimeProjectConfig, {
+		shouldUseNavigationPath,
+		environment,
+		rememberedAgentId,
+	});
 
 	const selectedTaskIdentity = useMemo(
 		() =>
@@ -97,7 +102,6 @@ export function useNavbarState({
 
 	const navbarProjectPath = hasNoProjects ? undefined : activeProjectPath;
 	const navbarProjectHint = hasNoProjects ? undefined : activeProjectHint;
-	const navbarRuntimeHint = hasNoProjects ? undefined : runtimeHint;
 	const shouldHideProjectDependentTopBarActions =
 		!selectedCard && (isProjectSwitching || isAwaitingProjectSnapshot || isProjectMetadataPending);
 

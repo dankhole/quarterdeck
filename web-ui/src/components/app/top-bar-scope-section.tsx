@@ -64,7 +64,7 @@ export function TopBarScopeSection({
 						type="button"
 						onClick={onOpenSettings}
 						className="h-7 min-w-7 max-w-48 shrink-[12] truncate rounded-md border border-status-orange/30 px-1.5 text-xs text-status-orange hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-						title={runtimeHint}
+						title={`${runtimeHint} — Open Runtime environment`}
 					>
 						{runtimeHint}
 					</button>

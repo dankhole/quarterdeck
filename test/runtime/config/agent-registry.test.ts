@@ -216,6 +216,15 @@ describe("agent-registry", () => {
 		const resolved = await resolveAgentCommand(createTestRuntimeConfigState({ selectedAgentId: "claude" }));
 
 		expect(resolved).toBeNull();
+		const response = await buildRuntimeConfigResponse(createTestRuntimeConfigState({ selectedAgentId: "claude" }));
+		expect(response.selectedAgentId).toBe("claude");
+		expect(response.agents.find((agent) => agent.id === "claude")).toMatchObject({
+			configured: true,
+			installed: false,
+			status: "missing",
+			availabilityReason: "missing",
+			statusMessage: expect.stringContaining("was not found on Quarterdeck's PATH"),
+		});
 	});
 
 	it("disables Claude when the detected version is below the supported floor", async () => {
@@ -812,6 +821,12 @@ describe("agent-registry", () => {
 			payload: expect.objectContaining({ outcome: "probe_failed" }),
 			level: "warn",
 		});
+		const response = await buildRuntimeConfigResponse(createTestRuntimeConfigState({ selectedAgentId: "codex" }));
+		expect(runtimeConfigResponseSchema.parse(response).agents.find((agent) => agent.id === "codex")).toMatchObject({
+			installed: false,
+			status: "missing",
+			availabilityReason: "probe_failed",
+		});
 	});
 
 	it("disables Codex when native hook support cannot be confirmed", async () => {
@@ -838,6 +853,7 @@ describe("agent-registry", () => {
 		expect(codex?.installed).toBe(false);
 		expect(codex?.status).toBe("upgrade_required");
 		expect(codex?.statusMessage).toContain("native hook support");
+		expect(codex?.availabilityReason).toBe("feature_missing");
 	});
 
 	it("runs Windows command-shim availability probes through ComSpec", async () => {

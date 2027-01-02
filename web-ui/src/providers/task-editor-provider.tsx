@@ -8,7 +8,6 @@ import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
 import { findCardSelection } from "@/state/board-state";
-import { resolveTaskAgentFallbackId } from "@/utils/task-agent-display";
 
 // ---------------------------------------------------------------------------
 // Context value - task editor workflow ownership: branch-option derivation,
@@ -49,12 +48,6 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 		projectGit,
 		configDefaultBaseRef,
 	});
-	const fallbackTaskAgentId = useMemo(() => resolveTaskAgentFallbackId(runtimeProjectConfig), [runtimeProjectConfig]);
-	const availableTaskAgentIds = useMemo(
-		() => runtimeProjectConfig?.agents.filter((agent) => agent.installed === true).map((agent) => agent.id) ?? null,
-		[runtimeProjectConfig],
-	);
-
 	const startAcceptedTaskEdit = useCallback(
 		(edit: { projectId: string; taskId: string; taskCreatedAt: number }, revision: number) =>
 			executeTaskLifecycle(
@@ -72,8 +65,7 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 		defaultTaskBranchRef,
 		defaultUseWorktree: runtimeProjectConfig?.defaultUseWorktree ?? true,
 		folderOnly: projectGit?.folderOnly,
-		fallbackTaskAgentId,
-		availableTaskAgentIds,
+		agentConfig: runtimeProjectConfig,
 		setSelectedTaskId,
 		submitTaskPromptEdit,
 		startAcceptedTaskEdit,

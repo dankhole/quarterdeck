@@ -17,6 +17,7 @@ export interface DesktopExecutableDiscoveryFileSystem {
 
 export interface DesktopExecutableDiscoveryDependencies {
 	getHomeDirectory?: () => string;
+	timeoutMs?: number;
 	fileSystem?: DesktopExecutableDiscoveryFileSystem;
 }
 
@@ -154,11 +155,40 @@ export async function discoverDesktopExecutableDirectories(
 	environment: Readonly<NodeJS.ProcessEnv>,
 	dependencies: DesktopExecutableDiscoveryDependencies = {},
 ): Promise<string[]> {
-	const fs = dependencies.fileSystem ?? fileSystem;
+	// Network mounts can stall even a single stat. Bound the whole optional search, not
+	// each operation. Keep earlier matches and never enqueue another read after expiry.
+	const directories: string[] = [];
+	const source = dependencies.fileSystem ?? fileSystem;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error("Executable discovery deadline")), dependencies.timeoutMs ?? 1_500);
+	});
+	const fs: DesktopExecutableDiscoveryFileSystem = {
+		isDirectory: (path) => Promise.race([source.isDirectory(path), expired]),
+		isExecutableFile: (path) => Promise.race([source.isExecutableFile(path), expired]),
+		readDirectory: (path, limit) => Promise.race([source.readDirectory(path, limit), expired]),
+		readRegularFile: (path, limit) => Promise.race([source.readRegularFile(path, limit), expired]),
+	};
+	try {
+		await collectExecutableDirectories(environment, dependencies.getHomeDirectory ?? homedir, fs, directories);
+	} catch {
+		// Discovery is best effort. An outstanding filesystem call still closes its own handle.
+	} finally {
+		clearTimeout(timer);
+	}
+	return Array.from(new Set(directories));
+}
+
+async function collectExecutableDirectories(
+	environment: Readonly<NodeJS.ProcessEnv>,
+	getHomeDirectory: () => string,
+	fs: DesktopExecutableDiscoveryFileSystem,
+	directories: string[],
+): Promise<void> {
 	let homeDirectory = environment.HOME;
 	if (!isPathDirectory(homeDirectory)) {
 		try {
-			homeDirectory = (dependencies.getHomeDirectory ?? homedir)();
+			homeDirectory = getHomeDirectory();
 		} catch {
 			homeDirectory = undefined;
 		}
@@ -172,9 +202,13 @@ export async function discoverDesktopExecutableDirectories(
 			? join(homeDirectory, ".volta")
 			: null;
 	if (voltaDirectory) candidates.push(join(voltaDirectory, "bin"));
-	const directories: string[] = [];
 	for (const candidate of candidates) {
 		if (await fs.isDirectory(candidate)) directories.push(candidate);
+	}
+	if (isPathDirectory(homeDirectory)) {
+		const piBin = join(homeDirectory, ".pi", "agent", "bin");
+		// The agent directory can outlive a Pi install. Add its bin only if it still provides Pi.
+		if (await fs.isExecutableFile(join(piBin, "pi"))) directories.push(piBin);
 	}
 	const nvmDirectory = isPathDirectory(environment.NVM_DIR)
 		? environment.NVM_DIR
@@ -185,5 +219,4 @@ export async function discoverDesktopExecutableDirectories(
 		const bin = await discoverNvmDirectory(nvmDirectory, fs);
 		if (bin) directories.push(bin);
 	}
-	return Array.from(new Set(directories));
 }

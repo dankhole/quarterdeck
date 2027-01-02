@@ -19,17 +19,23 @@
  * in the appropriate function below so it gets automatic coverage.
  */
 
-import { readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
+import {
+	areFileSystemPathsEqual,
+	isFileSystemPathWithin,
+	normalizeFileSystemPathForComparison,
+} from "../core/path-comparison";
 import { getProjectsRootPath, getRuntimeHomePath } from "../state/project-state.js";
 import { assertRuntimeWriteAdmission, withRuntimeWriteOperation } from "../state/runtime-write-admission.js";
+import { resolveCheckoutRoot } from "../workdir/checkout-file";
 import { getGitCommonDir, getGitDir } from "../workdir/git-utils.js";
+import { assertTaskWorktreeRegistration } from "../workdir/task-worktree-identity";
 import { cleanupStaleLockAndTempFiles, DEFAULT_LOCK_STALE_MS } from "./locked-file-system.js";
-import { isNodeError } from "./node-error.js";
-import { removeDirectoryWithRetries } from "./remove-path.js";
+import { fileIdentity, getPhysicalDirectoryStat } from "./physical-path";
 
-/** Staleness threshold for git index.lock files (seconds). */
+/** Staleness threshold for Git index locks (milliseconds). */
 const GIT_INDEX_LOCK_STALE_MS = 10_000;
 
 /**
@@ -84,117 +90,74 @@ export async function cleanupGlobalStaleLockArtifacts(warn?: WarnFn): Promise<vo
 // Phase 2 — Per-project cleanup
 // ---------------------------------------------------------------------------
 
-/**
- * A named lock artifact in a shared directory (e.g. `.git/`). Only these
- * specific entries will be considered for removal by the named cleanup.
- * Git's own `index.lock` is handled separately by {@link cleanStaleGitIndexLocks}.
- */
-interface NamedCleanupTarget {
-	directory: string;
-	names: string[];
+/** Snapshot an admin directory so cleanup can recheck it after async discovery. */
+interface PhysicalDirectory {
+	path: string;
+	id: string;
 }
 
-/**
- * Remove specific named stale artifacts from shared directories.
- * Unlike {@link cleanupStaleLockAndTempFiles}, this only removes entries whose
- * name is in the provided allowlist — making it safe for directories shared
- * with other tools (e.g. `.git/`).
- */
-async function cleanupNamedStaleLockArtifacts(
-	targets: NamedCleanupTarget[],
-	staleMs: number = DEFAULT_LOCK_STALE_MS,
-	warn?: WarnFn,
-): Promise<void> {
-	const now = Date.now();
-	for (const target of targets) {
-		let entries: string[];
-		try {
-			entries = await readdir(target.directory);
-		} catch {
-			continue;
-		}
-		const allowedNames = new Set(target.names);
-		for (const entry of entries) {
-			if (!allowedNames.has(entry)) continue;
-			const entryPath = join(target.directory, entry);
-			try {
-				const info = await stat(entryPath);
-				if (now - info.mtimeMs < staleMs) continue;
-				assertRuntimeWriteAdmission(getRuntimeHomePath());
-				await removeDirectoryWithRetries(entryPath);
-				warn?.(`Removed stale artifact: ${entryPath}`);
-			} catch {
-				// Best-effort cleanup — ignore individual failures.
-			}
-		}
-	}
+async function inspectDirectory(path: string): Promise<PhysicalDirectory | null> {
+	const stat = await getPhysicalDirectoryStat(path).catch(() => null);
+	return stat ? { path, id: fileIdentity(stat) } : null;
 }
 
-/**
- * Resolve cleanup targets for a single project repository.
- *
- * Returns both:
- * - Quarterdeck-owned directories (broad scan)
- * - Named targets in shared directories — e.g. the worktree setup lock in `.git/`
- */
-async function getProjectCleanupTargets(repoPath: string): Promise<{
-	ownedDirectories: string[];
-	namedTargets: NamedCleanupTarget[];
-}> {
-	const ownedDirectories: string[] = [];
-	const namedTargets: NamedCleanupTarget[] = [];
+async function directoryStillMatches(directory: PhysicalDirectory): Promise<boolean> {
+	return (await inspectDirectory(directory.path))?.id === directory.id;
+}
 
-	// Task worktree setup lock: {repo}/.git/quarterdeck-task-worktree-setup.lock
-	// The .git/ directory is shared with git — only remove our named artifact.
+async function resolveGitCleanupDirectories(
+	cwd: string,
+): Promise<{ common: PhysicalDirectory; index: PhysicalDirectory } | null> {
 	try {
-		const gitCommonDir = await getGitCommonDir(repoPath);
-		namedTargets.push({
-			directory: gitCommonDir,
-			names: [TASK_WORKTREE_SETUP_LOCK_NAME],
-		});
-	} catch {
-		// Not a git repo or git unavailable — skip.
-	}
+		const root = await resolveCheckoutRoot(cwd);
+		if (!isFileSystemPathWithin(root, await realpath(cwd)) || !(await inspectDirectory(root))) return null;
+		const gitEntry = join(root, ".git");
+		const entry = await lstat(gitEntry);
+		if (!entry.isDirectory() && !entry.isFile()) return null;
 
-	return { ownedDirectories, namedTargets };
-}
-
-/**
- * Phase 2: Remove stale lock artifacts from per-project directories. Requires
- * project repository paths — typically obtained by reading the project index
- * after phase 1 has cleaned the `~/.quarterdeck/` hierarchy.
- *
- * Handles two kinds of directories:
- * - Quarterdeck-owned dirs — broad artifact scan
- * - Shared dirs (e.g. `.git/`) — only removes specific named Quarterdeck artifacts
- *
- * Also cleans stale git index.lock files from per-worktree git directories,
- * which are left behind when agent processes are killed mid-operation.
- */
-export async function cleanupProjectStaleLockArtifacts(projectRepoPaths: string[], warn?: WarnFn): Promise<void> {
-	const allOwnedDirs: string[] = [];
-	const allNamedTargets: NamedCleanupTarget[] = [];
-
-	for (const repoPath of projectRepoPaths) {
-		try {
-			const { ownedDirectories, namedTargets } = await getProjectCleanupTargets(repoPath);
-			allOwnedDirs.push(...ownedDirectories);
-			allNamedTargets.push(...namedTargets);
-		} catch {
-			// Project may have been removed or is inaccessible — skip.
+		const [commonPath, indexPath] = await Promise.all([getGitCommonDir(root), getGitDir(root)]);
+		if (entry.isDirectory()) {
+			// A primary checkout cannot authorize cleanup in a redirected common dir.
+			if (!areFileSystemPathsEqual(commonPath, gitEntry) || !areFileSystemPathsEqual(indexPath, gitEntry))
+				return null;
+			const common = await inspectDirectory(gitEntry);
+			return common?.id === fileIdentity(entry) ? { common, index: common } : null;
 		}
-	}
 
-	await Promise.all([
-		allOwnedDirs.length > 0 ? cleanupStaleLockAndTempFiles(allOwnedDirs, undefined, warn) : Promise.resolve(),
-		allNamedTargets.length > 0 ? cleanupNamedStaleLockArtifacts(allNamedTargets, undefined, warn) : Promise.resolve(),
-		cleanStaleGitIndexLocks(projectRepoPaths, warn),
-	]);
+		// A gitfile may point outside the checkout for real linked worktrees.
+		// Require the standard admin layout and a backlink to this exact checkout.
+		const worktreesPath = join(commonPath, "worktrees");
+		if (!areFileSystemPathsEqual(dirname(indexPath), worktreesPath)) return null;
+		const common = await inspectDirectory(commonPath);
+		if (!common || !(await inspectDirectory(worktreesPath))) return null;
+		const index = await inspectDirectory(indexPath);
+		if (!index) return null;
+		for (const name of ["gitdir", "commondir"]) {
+			if (!(await lstat(join(indexPath, name))).isFile()) return null;
+		}
+		await assertTaskWorktreeRegistration(root);
+		return { common, index };
+	} catch {
+		return null; // Not a Git checkout, or ownership could not be verified.
+	}
 }
 
-// ---------------------------------------------------------------------------
-// Git index.lock cleanup for worktrees
-// ---------------------------------------------------------------------------
+async function getCommonDirectories(paths: string[]): Promise<PhysicalDirectory[]> {
+	const directories = new Map<string, PhysicalDirectory>();
+	for (const path of paths) {
+		const verified = await resolveGitCleanupDirectories(path);
+		if (verified) directories.set(normalizeFileSystemPathForComparison(verified.common.path), verified.common);
+	}
+	return [...directories.values()];
+}
+
+/** Phase 2: Sweep only named locks in verified project Git admin directories. */
+export async function cleanupProjectStaleLockArtifacts(projectRepoPaths: string[], warn?: WarnFn): Promise<void> {
+	for (const common of await getCommonDirectories(projectRepoPaths)) {
+		await removeGitLock(common, "setup", DEFAULT_LOCK_STALE_MS, warn);
+		await sweepIndexLocks(common, warn);
+	}
+}
 
 /**
  * Remove stale index.lock files from per-worktree git directories.
@@ -207,86 +170,62 @@ export async function cleanupProjectStaleLockArtifacts(projectRepoPaths: string[
  *
  * This function scans every per-worktree git directory under .git/worktrees/
  * and the main .git/ directory itself, removing index.lock files that are
- * older than the staleness threshold. The age check ensures we never remove
- * a lock held by an actively running git process.
+ * older than the staleness threshold. Age is a heuristic, not proof that
+ * there are no live Git writers.
  */
 export async function cleanStaleGitIndexLocks(repoOrWorktreePaths: string[], warn?: WarnFn): Promise<void> {
-	// Deduplicate to the git common dir so we scan each repo's worktrees once.
-	const seenGitDirs = new Set<string>();
-	for (const repoPath of repoOrWorktreePaths) {
-		try {
-			const gitCommonDir = await getGitCommonDir(repoPath);
-			seenGitDirs.add(gitCommonDir);
-		} catch {
-			// Not a git repo or git unavailable — skip.
-		}
-	}
-
-	for (const gitCommonDir of seenGitDirs) {
-		// 1. Check the main repo's index.lock (in the git common dir itself).
-		await removeIndexLock(gitCommonDir, false, warn);
-
-		// 2. Check each per-worktree git directory (.git/worktrees/<name>/).
-		const worktreesDir = join(gitCommonDir, "worktrees");
-		let worktreeEntries: string[];
-		try {
-			worktreeEntries = await readdir(worktreesDir);
-		} catch {
-			continue; // No worktrees directory — this repo has no worktrees.
-		}
-
-		for (const name of worktreeEntries) {
-			const perWorktreeGitDir = join(worktreesDir, name);
-			await removeIndexLock(perWorktreeGitDir, false, warn);
-		}
+	for (const common of await getCommonDirectories(repoOrWorktreePaths)) {
+		await sweepIndexLocks(common, warn);
 	}
 }
 
-/**
- * Remove an index.lock from a git directory. When `force` is false (default),
- * only removes the lock if it's older than the staleness threshold — safe for
- * periodic sweeps where a git process might still be running. When `force` is
- * true, removes the lock unconditionally — use only when the owning process is
- * known to be dead (e.g. post-exit cleanup).
- */
-async function removeIndexLock(gitDir: string, force: boolean, warn?: WarnFn): Promise<void> {
-	const lockPath = join(gitDir, "index.lock");
+async function sweepIndexLocks(common: PhysicalDirectory, warn?: WarnFn): Promise<void> {
+	await removeGitLock(common, "index", GIT_INDEX_LOCK_STALE_MS, warn);
+	if (!(await directoryStillMatches(common))) return;
+	const worktrees = await inspectDirectory(join(common.path, "worktrees"));
+	if (!worktrees) return;
+	const entries = await readdir(worktrees.path, { withFileTypes: true }).catch(() => []);
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		if (!(await directoryStillMatches(common)) || !(await directoryStillMatches(worktrees))) return;
+		const index = await inspectDirectory(join(worktrees.path, entry.name));
+		if (index) await removeGitLock(index, "index", GIT_INDEX_LOCK_STALE_MS, warn);
+	}
+}
+
+async function removeGitLock(
+	directory: PhysicalDirectory,
+	kind: "index" | "setup",
+	staleMs: number | null,
+	warn?: WarnFn,
+): Promise<void> {
+	const lockPath = join(directory.path, kind === "index" ? "index.lock" : TASK_WORKTREE_SETUP_LOCK_NAME);
 	try {
-		if (!force) {
-			const info = await stat(lockPath);
-			if (Date.now() - info.mtimeMs < GIT_INDEX_LOCK_STALE_MS) {
-				return; // Lock is fresh — a git process is likely still running.
-			}
-		}
-		await withRuntimeWriteOperation([getRuntimeHomePath(), lockPath], async () => {
-			assertRuntimeWriteAdmission(getRuntimeHomePath());
+		const stateHome = getRuntimeHomePath();
+		const removed = await withRuntimeWriteOperation([stateHome, lockPath], async () => {
+			if (!(await directoryStillMatches(directory))) return false;
+			const observed = await lstat(lockPath);
+			if (kind === "index" ? !observed.isFile() : !observed.isDirectory()) return false;
+			if (staleMs !== null && Date.now() - observed.mtimeMs < staleMs) return false;
+			const current = await lstat(lockPath);
+			if (fileIdentity(observed) !== fileIdentity(current) || observed.ctimeMs !== current.ctimeMs) return false;
+			if (kind === "index" ? !current.isFile() : !current.isDirectory()) return false;
+			// Recheck the parent even if a rename left the leaf identity unchanged.
+			if (!(await directoryStillMatches(directory))) return false;
+			assertRuntimeWriteAdmission(stateHome);
 			assertRuntimeWriteAdmission(lockPath);
-			await rm(lockPath, { force: true });
+			// Never recurse into Git admin data; the proper-lockfile lock is an empty directory.
+			await (kind === "index" ? unlink(lockPath) : rmdir(lockPath));
+			return true;
 		});
-		warn?.(`Removed stale git index.lock: ${lockPath}`);
-	} catch (error) {
-		// ENOENT is the common case (no stale lock) — ignore silently.
-		if (isNodeError(error, "ENOENT")) {
-			return;
-		}
-		// Other errors (permissions, etc.) — best-effort, skip.
+		if (removed) warn?.(`Removed stale ${kind === "index" ? "git index.lock" : "artifact"}: ${lockPath}`);
+	} catch {
+		// Best effort — absent, changed, or inaccessible lock artifacts stay untouched.
 	}
 }
 
-/**
- * Clean stale index.lock from a single worktree's git directory.
- * Intended for targeted cleanup after a specific agent process exits.
- *
- * Resolves the per-worktree git directory for the given worktree path
- * and removes any stale index.lock found there.
- */
+/** Targeted post-exit cleanup keeps the existing immediate removal policy. */
 export async function cleanStaleIndexLockForWorktree(worktreePath: string, warn?: WarnFn): Promise<void> {
-	try {
-		const gitDir = await getGitDir(worktreePath);
-		// force: true — the owning process is known to be dead (post-exit path),
-		// so skip the age check and remove immediately.
-		await removeIndexLock(gitDir, true, warn);
-	} catch {
-		// Best effort — worktree may already be removed, or git unavailable.
-	}
+	const verified = await resolveGitCleanupDirectories(worktreePath);
+	if (verified) await removeGitLock(verified.index, "index", null, warn);
 }

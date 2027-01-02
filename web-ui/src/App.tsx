@@ -1,3 +1,4 @@
+import { DesktopEnvironmentProvider } from "@/providers/desktop-environment-provider";
 import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 // Main React composition root for the desktop renderer.
 // Keep this file focused on wiring top-level hooks and surfaces together, and
@@ -91,7 +92,9 @@ interface AppContentProps {
 export default function App(): ReactElement {
 	return (
 		<UiPreferencesBoundary>
-			<AppInner />
+			<DesktopEnvironmentProvider>
+				<AppInner />
+			</DesktopEnvironmentProvider>
 		</UiPreferencesBoundary>
 	);
 }

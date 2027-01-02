@@ -5,6 +5,7 @@ import {
 	type DesktopEnvironmentSnapshot,
 	desktopEnvironmentIntentSchema,
 } from "../../src/shared/desktop-environment-contract.js";
+import { shellImportGuidance } from "../../src/shared/desktop-environment-guidance.js";
 import {
 	type DesktopEnvironmentPreferences,
 	readDesktopEnvironmentPreferences,
@@ -32,17 +33,6 @@ export interface DesktopEnvironmentControllerOptions {
 	requestRefresh: () => Promise<DesktopEnvironmentRefreshResult>;
 	canMutate?: () => boolean;
 }
-
-const FAILURE_GUIDANCE: Record<DesktopEnvironmentFailureReason, string> = {
-	unsupported_shell: "The login shell is unsupported. Add the folder containing your agent or Git executable.",
-	capture_failed:
-		"The login shell could not provide its environment. Check your shell setup or add executable folders.",
-	capture_timeout: "Reading the login shell timed out. Remove interactive startup prompts or add executable folders.",
-	capture_output_limit:
-		"The login shell returned too much environment data. Check your shell setup or add executable folders.",
-	capture_invalid:
-		"The login shell returned an invalid environment. Check your shell setup or add executable folders.",
-};
 
 /** Native-only setup. Renderer IPC never supplies executable folders or arbitrary commands. */
 export class DesktopEnvironmentController {
@@ -199,7 +189,7 @@ export class DesktopEnvironmentController {
 			const source = {
 				inherited: "Inherited from app launch",
 				"login-shell": "Login shell",
-				fallback: "Inherited fallback",
+				fallback: "Inherited PATH with executable discovery (shell import failed)",
 				unresolved: "Not resolved yet",
 			}[status.source];
 			const changed =
@@ -227,19 +217,19 @@ export class DesktopEnvironmentController {
 				cancelId: 0,
 				detail: [
 					`Environment source: ${source}.`,
-					`Current login-shell import: ${status.appliedImportLoginShellEnvironment === undefined ? "Not applied yet" : status.appliedImportLoginShellEnvironment ? "Enabled" : "Disabled"}.`,
+					`Current login-shell import setting: ${status.appliedImportLoginShellEnvironment === undefined ? "Not applied yet" : status.appliedImportLoginShellEnvironment ? "Enabled" : "Disabled"}.`,
 					...(this.supportsShellImport
 						? [`Saved login-shell import: ${preferences.importLoginShellEnvironment ? "Enabled" : "Disabled"}.`]
 						: []),
 					status.failureReason
-						? FAILURE_GUIDANCE[status.failureReason]
+						? shellImportGuidance[status.failureReason]
 						: "Git and task agents are installed separately from Quarterdeck.",
 					`Extra executable folders:\n${preferences.extraExecutableDirectories.join("\n") || "None"}`,
 					changed
 						? "Saved settings have unapplied changes."
 						: "Saved settings match the current app configuration.",
-					"Folders take precedence over discovered executables; bundled Node remains first. Refresh Environment applies saved settings and safely restarts an app-owned runtime after protecting drafts and confirming live sessions.",
-					"Login-shell import is enabled by default and can be disabled. When enabled, app startup and Refresh Environment run shell startup files, which can run commands and access Keychain. Exported environment values stay in memory and are never saved; shell aliases and functions are not imported.",
+					"Add folders only for executables that are still missing. Folders take precedence over discovered executables; bundled Node remains first. Refresh Environment applies saved settings and safely restarts an app-owned runtime after protecting drafts and confirming live sessions.",
+					"Login-shell import is enabled by default and can be disabled. When enabled, app startup and Refresh Environment run shell startup files, which can request folder or Keychain access. Exported environment values stay in memory and are never saved; shell aliases and functions are not imported.",
 				].join("\n\n"),
 			});
 			if (choice === 0) return;
@@ -268,6 +258,18 @@ export class DesktopEnvironmentController {
 				}
 				if (await this.attached()) return;
 				if (result === "cancelled") return;
+				const statusAfterRefresh = this.options.getStatus();
+				const failureReason =
+					statusAfterRefresh.source === "fallback" ? statusAfterRefresh.failureReason : undefined;
+				if (result === "refreshed" && failureReason) {
+					await this.options.showMessage({
+						type: "warning",
+						buttons: ["Close"],
+						message: "Runtime restarted without login-shell import",
+						detail: `The runtime uses inherited PATH and executable discovery. ${shellImportGuidance[failureReason]}`,
+					});
+					return;
+				}
 				await this.options.showMessage({
 					type: result === "refreshed" ? "info" : "warning",
 					buttons: ["Close"],

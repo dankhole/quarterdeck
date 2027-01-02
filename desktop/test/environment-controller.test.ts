@@ -77,14 +77,14 @@ describe("native runtime environment controller", () => {
 			"Refresh Environment",
 			"Disable Login-Shell Import",
 		]);
-		expect(fixture.messages[0]?.detail).toContain("Current login-shell import: Enabled");
+		expect(fixture.messages[0]?.detail).toContain("Current login-shell import setting: Enabled");
 		expect(fixture.messages[0]?.detail).toContain("Saved login-shell import: Enabled");
 		expect(fixture.messages[0]?.detail).toContain("Saved settings match");
 		expect(fixture.messages[0]?.detail).toContain(
 			"When enabled, app startup and Refresh Environment run shell startup files",
 		);
 		expect(fixture.messages[0]?.detail).toContain("enabled by default and can be disabled");
-		expect(fixture.messages[0]?.detail).toContain("run commands and access Keychain");
+		expect(fixture.messages[0]?.detail).toContain("request folder or Keychain access");
 		expect(fixture.messages[0]?.detail).toContain("shell aliases and functions are not imported");
 		expect(fixture.messages[0]?.detail).toContain("stay in memory and are never saved");
 		expect(fixture.options.requestRefresh).not.toHaveBeenCalled();
@@ -110,7 +110,11 @@ describe("native runtime environment controller", () => {
 			extraExecutableDirectories: [join(fixture.options.userDataPath, "agent tools")],
 			importLoginShellEnvironment: true,
 		});
-		expect(fixture.messages.at(-1)?.message).toBe("Runtime environment refreshed");
+		expect(fixture.messages.at(-1)).toMatchObject({
+			type: "warning",
+			message: "Runtime restarted without login-shell import",
+			detail: expect.stringContaining("disable login-shell import and refresh to skip the shell"),
+		});
 	});
 
 	it("reset removes only desktop folders, preserving login-shell import without refreshing", async () => {
@@ -182,15 +186,18 @@ describe("native runtime environment controller", () => {
 			importLoginShellEnvironment: true,
 		});
 		await fixture.controller.open();
-		expect(fixture.messages[0]?.detail).toContain("Environment source: Inherited fallback");
-		expect(fixture.messages[0]?.detail).toContain("Current login-shell import: Enabled");
+		expect(fixture.messages[0]?.detail).toContain(
+			"Environment source: Inherited PATH with executable discovery (shell import failed)",
+		);
+		expect(fixture.messages[0]?.detail).toContain("Current login-shell import setting: Enabled");
+		expect(fixture.messages[0]?.detail).toContain("Add folders only for executables that are still missing");
 		expect(fixture.messages[0]?.detail).toContain("Saved settings match");
 	});
 
 	it("does not claim saved settings match before the current mode is applied", async () => {
 		const fixture = await setup([0], { ownership: "none", source: "unresolved", appliedDirectories: [] });
 		await fixture.controller.open();
-		expect(fixture.messages[0]?.detail).toContain("Current login-shell import: Not applied yet");
+		expect(fixture.messages[0]?.detail).toContain("Current login-shell import setting: Not applied yet");
 		expect(fixture.messages[0]?.detail).toContain("unapplied changes");
 	});
 
@@ -258,7 +265,7 @@ describe("native runtime environment controller", () => {
 			importLoginShellEnvironment: true,
 		});
 		await controller.open();
-		expect(fixture.messages.at(-1)?.detail).toContain("Current login-shell import: Disabled");
+		expect(fixture.messages.at(-1)?.detail).toContain("Current login-shell import setting: Disabled");
 		expect(fixture.messages.at(-1)?.detail).toContain("Saved login-shell import: Enabled");
 		expect(fixture.messages.at(-1)?.detail).toContain("unapplied changes");
 		expect(fixture.messages.some((message) => message.message === "Runtime environment refreshed")).toBe(false);

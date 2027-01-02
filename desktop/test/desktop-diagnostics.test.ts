@@ -79,13 +79,34 @@ describe("desktop canonical diagnostics", () => {
 		expect(diagnostics.record({ kind: "lifecycle", action: "activate" })).toBe(false);
 		state = initialState();
 		expect(
-			diagnostics.record({ kind: "startup", phase: "environment_resolved", environmentSource: "fallback" }),
+			diagnostics.record({
+				kind: "startup",
+				phase: "environment_resolved",
+				environmentSource: "fallback",
+				environmentFailureReason: "capture_timeout",
+				durationMs: 5001,
+				shellExitedBeforeTimeout: true,
+				shellCleanup: "stopped",
+			}),
 		).toBe(true);
 		await diagnostics.flush();
 		const instance = (await discoverRuntimeDiagnosticInstances(stateHome))[0];
 		if (!instance) throw new Error("Missing desktop descriptor.");
 		const capture = await collectDiagnosticCapture(instance);
 		expect(JSON.stringify(capture)).not.toContain("synthetic-private-value");
+		expect(capture.records).toContainEqual(
+			expect.objectContaining({
+				name: "desktop.startup",
+				payload: expect.objectContaining({
+					event: expect.objectContaining({
+						environmentFailureReason: "capture_timeout",
+						durationMs: 5001,
+						shellExitedBeforeTimeout: true,
+						shellCleanup: "stopped",
+					}),
+				}),
+			}),
+		);
 	});
 
 	it("replays at most one hundred canonical records, then forwards live metadata", () => {

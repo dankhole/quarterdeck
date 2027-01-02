@@ -13,7 +13,6 @@ const mockShowAppToast = vi.fn();
 const mockUseRuntimeProjectConfig = vi.fn();
 const mockUseQuarterdeckAccessGate = vi.fn();
 const mockUseStartupOnboarding = vi.fn();
-const mockIsTaskAgentSetupSatisfied = vi.fn();
 const mockSaveRuntimeConfig = vi.fn();
 
 vi.mock("@/components/app-toaster", () => ({
@@ -31,10 +30,6 @@ vi.mock("@/runtime/runtime-config-query", () => ({
 vi.mock("@/hooks/project", () => ({
 	useQuarterdeckAccessGate: (...args: unknown[]) => mockUseQuarterdeckAccessGate(...args),
 	useStartupOnboarding: (...args: unknown[]) => mockUseStartupOnboarding(...args),
-}));
-
-vi.mock("@/runtime/native-agent", () => ({
-	isTaskAgentSetupSatisfied: (...args: unknown[]) => mockIsTaskAgentSetupSatisfied(...args),
 }));
 
 function HookHarness({ onValue }: { onValue: (value: ProjectRuntimeContextValue) => void }): null {
@@ -67,7 +62,6 @@ describe("ProjectRuntimeProvider", () => {
 			handleCloseStartupOnboardingDialog: () => {},
 			handleSelectOnboardingAgent: () => {},
 		});
-		mockIsTaskAgentSetupSatisfied.mockReturnValue(true);
 		mockSaveRuntimeConfig.mockResolvedValue({});
 	});
 
@@ -79,7 +73,6 @@ describe("ProjectRuntimeProvider", () => {
 		mockUseRuntimeProjectConfig.mockReset();
 		mockUseQuarterdeckAccessGate.mockReset();
 		mockUseStartupOnboarding.mockReset();
-		mockIsTaskAgentSetupSatisfied.mockReset();
 		mockSaveRuntimeConfig.mockReset();
 		mockShowAppToast.mockReset();
 		if (previousActEnvironment === undefined) {
@@ -149,13 +142,11 @@ describe("ProjectRuntimeProvider", () => {
 			isLoading: false,
 			refresh: () => {},
 		});
-		mockIsTaskAgentSetupSatisfied.mockReturnValue(null);
 
 		renderProvider({ currentProjectId: null, navigationCurrentProjectId: null });
 
 		expect(latestValue.settingsProjectId).toBeNull();
 		expect(latestValue.shortcuts).toEqual([]);
-		expect(latestValue.isTaskAgentReady).toBeNull();
 		expect(latestValue.audibleNotificationsEnabled).toBe(CONFIG_DEFAULTS.audibleNotificationsEnabled);
 	});
 

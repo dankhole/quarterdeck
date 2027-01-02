@@ -2,14 +2,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopEnvironmentSection } from "@/components/settings/desktop-environment-section";
-import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
+import { DesktopEnvironmentProvider, useDesktopEnvironmentSnapshot } from "@/providers/desktop-environment-provider";
+import { subscribeRuntimeConfigInvalidation } from "@/runtime/runtime-config-invalidation";
+import { LocalStorageKey, writeLocalStorageItem } from "@/storage/local-storage-store";
+import { createTestAgentDef, createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
 import type {
 	DesktopEnvironmentBridge,
 	DesktopEnvironmentResponse,
 	DesktopEnvironmentSnapshot,
 } from "../../../../src/shared/desktop-environment-contract";
 
-vi.mock("@/runtime/runtime-environment", () => ({ getRuntimeEnvironment: vi.fn() }));
+function ReadOnlyStatus() {
+	const applied = useDesktopEnvironmentSnapshot();
+	return <output>{applied?.source}</output>;
+}
 
 const reactTestGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
@@ -37,12 +43,6 @@ describe("desktop environment Settings section", () => {
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
-		vi.mocked(getRuntimeEnvironment).mockReturnValue({
-			kind: "desktop",
-			runtimeOrigin: "http://127.0.0.1:4000",
-			runtimeGeneration: "generation-1",
-			capabilities: { desktop: true, nativeDialogs: true, nativeNotifications: true },
-		});
 		bridge = {
 			version: 1,
 			getSnapshot: vi.fn(async () => snapshot()),
@@ -54,12 +54,22 @@ describe("desktop environment Settings section", () => {
 	afterEach(() => {
 		act(() => root.unmount());
 		container.remove();
+		window.localStorage.removeItem(LocalStorageKey.TaskCreateLastAgentId);
 		Reflect.deleteProperty(window, "quarterdeckDesktopEnvironment");
 		reactTestGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 	});
 
 	async function render(open = true): Promise<void> {
-		await act(async () => root.render(<DesktopEnvironmentSection open={open} />));
+		await act(async () =>
+			root.render(
+				open ? (
+					<DesktopEnvironmentProvider>
+						<ReadOnlyStatus />
+						<DesktopEnvironmentSection config={null} />
+					</DesktopEnvironmentProvider>
+				) : null,
+			),
+		);
 	}
 
 	function button(text: string): HTMLButtonElement {
@@ -73,6 +83,15 @@ describe("desktop environment Settings section", () => {
 		await render();
 		expect(container.textContent).toContain("Could not read desktop environment settings");
 		expect(bridge.getSnapshot).not.toHaveBeenCalled();
+	});
+
+	it("can retry a failed native read without a restart or mutation", async () => {
+		vi.mocked(bridge.getSnapshot).mockResolvedValueOnce(null);
+		await render();
+		await act(async () => button("Retry reading settings").click());
+		expect(container.querySelector("output")?.textContent).toBe("login-shell");
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(bridge.request).not.toHaveBeenCalled();
 	});
 
 	it("explains immediate desktop saves separately from the main settings form", async () => {
@@ -111,6 +130,18 @@ describe("desktop environment Settings section", () => {
 		expect(container.textContent).not.toContain("Unapplied");
 	});
 
+	it("shares native state with read-only consumers without repeating discovery", async () => {
+		await render();
+		expect(container.querySelector("output")?.textContent).toBe("login-shell");
+		vi.mocked(bridge.request).mockResolvedValue({
+			outcome: "refreshed",
+			snapshot: snapshot({ source: "fallback", failureReason: "capture_failed" }),
+		});
+		await act(async () => button("Refresh environment now").click());
+		expect(container.querySelector("output")?.textContent).toBe("fallback");
+		expect(bridge.getSnapshot).toHaveBeenCalledOnce();
+	});
+
 	it("uses fixed native intents for folder selection and guarded refresh", async () => {
 		await render();
 		await act(async () => button("Add folders…").click());
@@ -134,10 +165,76 @@ describe("desktop environment Settings section", () => {
 		vi.mocked(bridge.request).mockRejectedValue(new Error("private native error"));
 		await render();
 		expect(container.textContent).toContain("Shell import timed out.");
+		expect(container.textContent).toContain("checked common executable folders");
+		expect(container.textContent).toContain("Settings exported only by your shell weren’t imported");
 		await act(async () => container.querySelector<HTMLButtonElement>("[role=checkbox]")?.click());
 		expect(container.querySelector("[role=checkbox]")?.getAttribute("aria-checked")).toBe("true");
 		expect(container.querySelector("[role=alert]")?.textContent).toContain("Could not update");
 		expect(container.textContent).not.toContain("private native error");
+	});
+
+	it("distinguishes the saved new-task agent from the setup fallback as availability changes", async () => {
+		vi.mocked(bridge.getSnapshot).mockResolvedValue(
+			snapshot({ source: "fallback", failureReason: "capture_timeout" }),
+		);
+		writeLocalStorageItem(LocalStorageKey.TaskCreateLastAgentId, "pi");
+		const config = createTestRuntimeConfigResponse({
+			selectedAgentId: "codex",
+			agents: [
+				createTestAgentDef("codex", { installed: false, status: "missing", availabilityReason: "missing" }),
+				createTestAgentDef("pi", {
+					configured: false,
+					installed: false,
+					status: "missing",
+					availabilityReason: "probe_failed",
+				}),
+			],
+		});
+		await act(async () =>
+			root.render(
+				<DesktopEnvironmentProvider>
+					<DesktopEnvironmentSection config={config} />
+				</DesktopEnvironmentProvider>,
+			),
+		);
+		expect(container.textContent).toContain("Pi is still your saved choice for new tasks.");
+		expect(container.textContent).not.toContain("Codex is still selected");
+		expect(container.textContent).toContain("Codex Not found");
+		expect(container.textContent).toContain("Pi Check failed");
+		const retry = vi.fn();
+		const unsubscribe = subscribeRuntimeConfigInvalidation(retry);
+		try {
+			await act(async () => button("Check agents again").click());
+			expect(retry).toHaveBeenCalledOnce();
+		} finally {
+			unsubscribe();
+		}
+		await act(async () => writeLocalStorageItem(LocalStorageKey.TaskCreateLastAgentId, "codex"));
+		expect(container.textContent).toContain("OpenAI Codex is still your saved choice for new tasks.");
+		await act(async () => writeLocalStorageItem(LocalStorageKey.TaskCreateLastAgentId, "pi"));
+		await act(async () =>
+			root.render(
+				<DesktopEnvironmentProvider>
+					<DesktopEnvironmentSection
+						config={{ ...config, agents: [createTestAgentDef("pi", { configured: false })] }}
+					/>
+				</DesktopEnvironmentProvider>,
+			),
+		);
+		expect(container.textContent).toContain("Quarterdeck found Pi.");
+		expect(container.textContent).toContain("Shell import timed out.");
+		expect(bridge.request).not.toHaveBeenCalled();
+	});
+
+	it("does not report successful import when a refresh falls back again", async () => {
+		vi.mocked(bridge.request).mockResolvedValue({
+			outcome: "refreshed",
+			snapshot: snapshot({ source: "fallback", failureReason: "capture_timeout" }),
+		});
+		await render();
+		await act(async () => button("Refresh environment now").click());
+		expect(container.textContent).toContain("Runtime restarted without importing the login shell.");
+		expect(container.textContent).not.toContain("Runtime environment refreshed.");
 	});
 
 	it("offers explicit recovery for unreadable preferences", async () => {
@@ -148,7 +245,7 @@ describe("desktop environment Settings section", () => {
 		expect(bridge.request).toHaveBeenCalledWith({ kind: "reset-preferences" });
 	});
 
-	it("ignores a stale initial read after Settings closes and reopens", async () => {
+	it("ignores a stale initial read after the desktop document is replaced", async () => {
 		let resolveFirst: (value: DesktopEnvironmentSnapshot) => void = () => {};
 		vi.mocked(bridge.getSnapshot)
 			.mockReturnValueOnce(

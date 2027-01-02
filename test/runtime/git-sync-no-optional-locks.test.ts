@@ -14,6 +14,8 @@ vi.mock("node:child_process", () => ({
 }));
 
 vi.mock("node:fs/promises", () => ({
+	lstat: vi.fn().mockRejectedValue(new Error("ENOENT")),
+	realpath: vi.fn().mockRejectedValue(new Error("ENOENT")),
 	stat: vi.fn().mockRejectedValue(new Error("ENOENT")),
 	readFile: vi.fn().mockRejectedValue(new Error("ENOENT")),
 }));

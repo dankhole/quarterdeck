@@ -9,7 +9,7 @@ import { fetchProjectState } from "@/runtime/project-state-query";
 import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import { slugifyBranchName } from "@/utils/branch-utils";
-import { resolveTaskAgentFallbackId, resolveTaskCreateAgentId } from "@/utils/task-agent-display";
+import { resolveTaskAgentChoice } from "@/utils/task-agent-display";
 import {
 	BackgroundTaskCreationUnconfirmedError,
 	type PreparedBackgroundTaskCreation,
@@ -71,13 +71,7 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 	const missingBranch =
 		useWorktree && !!draft.branchRef && !isBranchRefValid(draft.branchRef, createTaskBranchOptions);
 	const branchRef = folderOnly || missingBranch ? "" : (draft.branchRef ?? defaultTaskBranchRef);
-	const agentId = config
-		? resolveTaskCreateAgentId({
-				rememberedAgentId: editor.newTaskAgentId,
-				fallbackAgentId: resolveTaskAgentFallbackId(config),
-				availableAgentIds: config.agents.filter((a) => a.installed).map((a) => a.id),
-			})
-		: editor.newTaskAgentId;
+	const agentId = resolveTaskAgentChoice(config, editor.newTaskAgentId).effectiveId;
 
 	useEffect(() => {
 		if (open) return;

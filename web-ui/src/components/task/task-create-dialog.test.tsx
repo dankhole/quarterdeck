@@ -7,6 +7,7 @@ import { startImageRead } from "@/components/task/task-prompt-composer.test-help
 import type * as DialogComponents from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeProjectSummary } from "@/runtime/types";
+import { LocalStorageKey } from "@/storage/local-storage-store";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 import type { TaskImage } from "@/types";
 
@@ -103,6 +104,7 @@ interface HarnessProps {
 	submissionDisabled?: boolean;
 	submitting?: boolean;
 	initialPrompt: string;
+	piUnavailable?: boolean;
 	folderOnly?: boolean;
 	initialBranchName?: string;
 	onGenerateBranchName?: () => void;
@@ -144,6 +146,7 @@ function Harness({
 	submissionDisabled,
 	submitting,
 	initialPrompt,
+	piUnavailable = false,
 	folderOnly = false,
 	initialBranchName = "",
 	onGenerateBranchName = () => {},
@@ -202,9 +205,9 @@ function Harness({
 						binary: "pi",
 						command: "pi",
 						defaultArgs: [],
-						status: "installed",
+						status: piUnavailable ? "missing" : "installed",
 						statusMessage: null,
-						installed: true,
+						installed: !piUnavailable,
 						configured: false,
 					},
 				]}
@@ -311,6 +314,13 @@ describe("TaskCreateDialog", () => {
 				previousActEnvironment;
 		}
 		localStorage.clear();
+	});
+
+	it("identifies a temporary alternative without changing the remembered agent", async () => {
+		localStorage.setItem(LocalStorageKey.TaskCreateLastAgentId, "pi");
+		await act(async () => root.render(<Harness initialPrompt="" piUnavailable />));
+		expect(container.textContent).toContain("Pi is unavailable. This task will use Claude.");
+		expect(localStorage.getItem(LocalStorageKey.TaskCreateLastAgentId)).toBe("pi");
 	});
 
 	it("returns focus to the terminal after closing a triggerless dialog", async () => {

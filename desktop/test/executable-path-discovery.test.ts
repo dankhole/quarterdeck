@@ -48,6 +48,23 @@ describe("desktop executable directory discovery", () => {
 		expect(await discoverDesktopExecutableDirectories({ HOME: home })).toEqual([]);
 	});
 
+	it.skipIf(process.platform === "win32")("adds Pi's bin only when it provides an executable launcher", async () => {
+		const home = await createHome();
+		const common = join(home, ".volta", "bin");
+		const piBin = join(home, ".pi", "agent", "bin");
+		const pi = join(piBin, "pi");
+		const launcher = join(home, "Pi launcher");
+		const nvmBin = await install(join(home, ".nvm"), "v22.0.0");
+		await Promise.all([mkdir(common, { recursive: true }), mkdir(pi, { recursive: true })]);
+		expect(await discoverDesktopExecutableDirectories({ HOME: home })).toEqual([common, nvmBin]);
+		await rm(pi, { recursive: true });
+		await writeFile(launcher, "not yet executable", { mode: 0o600 });
+		await symlink(launcher, pi);
+		expect(await discoverDesktopExecutableDirectories({ HOME: home })).toEqual([common, nvmBin]);
+		await chmod(launcher, 0o700);
+		expect(await discoverDesktopExecutableDirectories({ HOME: home })).toEqual([common, piBin, nvmBin]);
+	});
+
 	it("uses explicit absolute manager roots without reading the default roots", async () => {
 		const home = await createHome();
 		const nvm = join(home, "Custom Node Manager");
@@ -175,6 +192,32 @@ describe("desktop executable directory discovery", () => {
 		await rm(join(nonExecutable, "node"));
 		await mkdir(join(nonExecutable, "node"));
 		expect(await discoverDesktopExecutableDirectories({ HOME: home })).toEqual([expected]);
+	});
+
+	it("keeps earlier matches without waiting indefinitely for a stalled nvm mount", async () => {
+		const home = await createHome();
+		const local = join(home, ".local", "bin");
+		const readDirectory = vi.fn(async () => []);
+		let release!: (value: null) => void;
+		const stalled = new Promise<null>((resolve) => {
+			release = resolve;
+		});
+		const result = await discoverDesktopExecutableDirectories(
+			{ HOME: home },
+			{
+				timeoutMs: 25,
+				fileSystem: {
+					isDirectory: async (path) => path === local,
+					isExecutableFile: async () => false,
+					readRegularFile: () => stalled,
+					readDirectory,
+				},
+			},
+		);
+		release(null);
+		await Promise.resolve();
+		expect(result).toEqual([local]);
+		expect(readDirectory).not.toHaveBeenCalled();
 	});
 
 	it("bounds alias traversal even for a long acyclic chain", async () => {
